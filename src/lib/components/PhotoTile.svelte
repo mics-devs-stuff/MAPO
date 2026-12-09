@@ -1,0 +1,384 @@
+<script lang="ts">
+    import { tick } from 'svelte';
+    import { getThumbnail, thumbnailSrc } from '../api/tauri';
+    import {
+        internalDraggedPhotoId,
+        internalPhotoDrag,
+        photoDropTargetFolderId,
+    } from '../stores/app';
+    import type { PhotoMeta } from '../types';
+    import { IconName } from '../types/icons';
+    import Icon from './Icon.svelte';
+    import { notifyError } from '../stores/notifications';
+    import { tooltip } from '../actions/tooltip';
+
+    export let photo: PhotoMeta = {
+         id: 0,
+         current_path: '',
+         dominant_color_lab: null,
+         height: 0,
+         width: 0,
+         file_name: '',
+         taken_at: null,
+         folder_id: null,
+         file_size: 0
+     };
+    export let selected: boolean = false;
+    export let onSelect: (id: number, multi: boolean) => void = () => {};
+    export let onOpen: ((photoId: number) => void) | undefined = undefined;
+    export let variant: 'mosaic' | 'grid' = 'mosaic';
+    export let x = 0;
+    export let y = 0;
+    export let draggable = false;
+    export let onRename:
+        | ((photo: PhotoMeta, newName: string) => void | Promise<void>)
+        | undefined = undefined;
+    export let onDelete: ((photo: PhotoMeta, fromDisk: boolean) => void) | undefined = undefined;
+
+    let thumbnailUrl: string | null = null;
+    let loading = true;
+    let requestSequence = 0;
+    let editingName = false;
+    let draftName = '';
+    let nameInput: HTMLInputElement | null = null;
+    let suppressTileDrag = false;
+
+    $: fallbackColor = photo.dominant_color_lab
+        ? `lab(${photo.dominant_color_lab[0]}% ${photo.dominant_color_lab[1]} ${photo.dominant_color_lab[2]})`
+        : 'var(--color-skeleton)';
+
+    $: photoKey = `${photo.id}:${photo.current_path}`;
+    $: {
+        void photoKey;
+        void loadThumbnail(photo.id);
+    }
+
+    async function loadThumbnail(photoId: number) {
+        const sequence = ++requestSequence;
+        loading = true;
+        thumbnailUrl = null;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            try {
+                const path = await getThumbnail(photoId);
+                if (sequence === requestSequence) thumbnailUrl = thumbnailSrc(path);
+                break;
+            } catch {
+                if (sequence !== requestSequence) return;
+                if (attempt === 0) {
+                    await new Promise((resolve) => window.setTimeout(resolve, 200));
+                }
+            }
+        }
+        if (sequence === requestSequence) loading = false;
+    }
+
+    function handleClick(e: MouseEvent) {
+        if (variant === 'grid' && onOpen) {
+            onOpen(photo.id);
+            return;
+        }
+        onSelect(photo.id, e.shiftKey || e.metaKey || e.ctrlKey);
+    }
+
+    function handleKeydown(e: KeyboardEvent) {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (variant === 'grid' && onOpen) {
+                onOpen(photo.id);
+                return;
+            }
+            onSelect(photo.id, e.shiftKey || e.metaKey || e.ctrlKey);
+        }
+    }
+
+    function handleDoubleClick() {
+        if (variant === 'mosaic') onOpen?.(photo.id);
+    }
+
+    function handleDragStart(e: DragEvent) {
+        if (suppressTileDrag || !draggable || !e.dataTransfer) {
+            e.preventDefault();
+            return;
+        }
+        internalPhotoDrag.set(true);
+        internalDraggedPhotoId.set(photo.id);
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('application/x-mappo-photo-id', String(photo.id));
+        e.dataTransfer.setData('text/plain', String(photo.id));
+    }
+
+    function handleDragEnd() {
+        suppressTileDrag = false;
+        window.setTimeout(() => {
+            internalPhotoDrag.set(false);
+            internalDraggedPhotoId.set(null);
+            photoDropTargetFolderId.set(null);
+        }, 150);
+    }
+
+    async function beginNameEdit() {
+        if (!onRename) return;
+        draftName = photo.file_name;
+        editingName = true;
+        await tick();
+        nameInput?.focus();
+    }
+
+    async function saveName() {
+        const newName = draftName.trim();
+        if (!newName || newName === photo.file_name) {
+            editingName = false;
+            return;
+        }
+        try {
+            await onRename?.(photo, newName);
+            editingName = false;
+        } catch (error) {
+            notifyError(error);
+            nameInput?.focus();
+        }
+    }
+
+    function handleNameKeydown(event: KeyboardEvent) {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            void saveName();
+        } else if (event.key === 'Escape') {
+            event.preventDefault();
+            editingName = false;
+        }
+    }
+
+    function handlePointerDown(event: MouseEvent) {
+        suppressTileDrag =
+            (event.target as HTMLElement | null)?.closest('.photo-name') !== null;
+    }
+
+    function handlePointerUp() {
+        suppressTileDrag = false;
+    }
+
+    function selectBaseName() {
+        if (!nameInput) return;
+        const dotIndex = draftName.lastIndexOf('.');
+        const end = dotIndex > 0 ? dotIndex : draftName.length;
+        nameInput.setSelectionRange(0, end);
+    }
+
+    function handleNameClick(event: MouseEvent) {
+        if (!nameInput) return;
+        if (event.detail >= 3) {
+            nameInput.select();
+        } else if (event.detail === 2) {
+            selectBaseName();
+        }
+    }
+</script>
+
+<div
+    class="tile"
+    class:selected
+    class:grid={variant === 'grid'}
+    style="left: {x}px; top: {y}px; background: {fallbackColor};"
+    on:click={handleClick}
+    on:keydown={handleKeydown}
+    on:dblclick|stopPropagation={handleDoubleClick}
+    on:mousedown|capture={handlePointerDown}
+    on:mouseup|capture={handlePointerUp}
+    on:dragstart={handleDragStart}
+    on:dragend={handleDragEnd}
+    {draggable}
+    role="button"
+    tabindex="0"
+    aria-label={photo.file_name}
+>
+    {#if onRename || onDelete}
+        <div class="tile-actions">
+            {#if onRename}
+                <button
+                    class="button-icon button-icon-overlay"
+                    type="button"
+                    title="Rename photo"
+                    aria-label="Rename photo"
+                    use:tooltip
+                    on:click|stopPropagation={beginNameEdit}
+                ><Icon name={IconName.EditPencil} size="sm" /></button>
+            {/if}
+            {#if onDelete}
+                <button
+                    class="button-icon button-icon-overlay button-icon-warning"
+                    type="button"
+                    title="Remove only from MAPO"
+                    aria-label="Remove only from MAPO"
+                    use:tooltip
+                    on:click|stopPropagation={() => onDelete?.(photo, false)}
+                ><Icon name={IconName.Close} size="sm" /></button>
+                <button
+                    class="button-icon button-icon-overlay button-icon-danger"
+                    type="button"
+                    title="Delete from disk"
+                    aria-label="Delete from disk"
+                    use:tooltip
+                    on:click|stopPropagation={() => onDelete?.(photo, true)}
+                ><Icon name={IconName.TrashCan} size="sm" /></button>
+            {/if}
+        </div>
+    {/if}
+    {#if thumbnailUrl}
+        <img src={thumbnailUrl} alt={photo.current_path} loading="lazy" draggable="false" />
+    {:else if loading}
+        <div class="skeleton"></div>
+    {/if}
+    {#if variant === 'grid'}
+        <div class="photo-name">
+            {#if editingName}
+                <input
+                    bind:this={nameInput}
+                    bind:value={draftName}
+                    aria-label="Name of the photo"
+                    on:keydown|stopPropagation={handleNameKeydown}
+                    on:blur={() => (editingName = false)}
+                    on:click|stopPropagation={handleNameClick}
+                    on:dblclick|stopPropagation={selectBaseName}
+                    on:dragstart|preventDefault|stopPropagation
+                />
+            {:else}
+                <button
+                    type="button"
+                    title="Click to rename"
+                    use:tooltip
+                    on:click|stopPropagation={beginNameEdit}
+                >{photo.file_name}</button>
+            {/if}
+        </div>
+    {/if}
+</div>
+
+<style>
+    .tile {
+        position: absolute;
+        width: 256px;
+        height: 256px;
+        border-radius: var(--radius-xs);
+        overflow: hidden;
+        cursor: pointer;
+        transition: transform 0.1s, box-shadow 0.15s;
+        box-shadow: 0 2px 8px var(--color-shadow);
+        will-change: transform;
+    }
+
+    .tile.grid {
+        display: flex;
+        position: relative;
+        left: auto !important;
+        top: auto !important;
+        width: 100%;
+        height: auto;
+        aspect-ratio: 1;
+        margin-bottom: calc(var(--space-8) + var(--space-0-5));
+        overflow: visible;
+    }
+
+    .tile:hover {
+        transform: scale(1.03);
+        box-shadow: 0 8px 24px var(--color-shadow-strong);
+        z-index: 10;
+    }
+
+    .tile.selected {
+        outline: 3px solid var(--color-accent);
+        outline-offset: -3px;
+        z-index: 20;
+    }
+
+    .tile-actions {
+        position: absolute;
+        top: var(--space-1-75);
+        right: var(--space-1-75);
+        z-index: 30;
+        display: flex;
+        gap: var(--space-1);
+        opacity: 0;
+        transition: opacity 0.15s;
+    }
+
+    .tile:hover .tile-actions,
+    .tile:focus-within .tile-actions {
+        opacity: 1;
+    }
+
+    .tile img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        user-select: none;
+        -webkit-user-drag: none;
+        border-radius: var(--radius-xs);
+    }
+
+    .skeleton {
+        width: 100%;
+        height: 100%;
+        background: linear-gradient(90deg, var(--color-skeleton) 0%, var(--color-skeleton-highlight) 50%, var(--color-skeleton) 100%);
+        background-size: 200% 100%;
+        animation: shimmer 1.5s infinite;
+        border-radius: var(--radius-xs);
+    }
+
+    .photo-name {
+        position: absolute;
+        top: calc(100% + var(--space-1-75));
+        left: 0;
+        right: 0;
+        height: calc(var(--space-6) + var(--space-0-75));
+        display: flex;
+        align-items: center;
+        user-select: text;
+        -webkit-user-select: text;
+    }
+
+    .photo-name button,
+    .photo-name input {
+        width: 100%;
+        min-width: 0;
+        padding: var(--space-1) var(--space-1-5);
+        border-radius: var(--radius-sm);
+        background: transparent;
+        color: var(--color-text-muted);
+        font: inherit;
+        font-size: var(--font-size-sm);
+        text-align: left;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .photo-name button {
+        border: none;
+    }
+
+    .photo-name input {
+        border: 2px solid transparent;
+    }
+
+    .photo-name button {
+        cursor: text;
+    }
+
+    .photo-name button:hover {
+        color: var(--color-text);
+        background: var(--color-surface-hover);
+    }
+
+    .photo-name input {
+        border-color: var(--color-accent);
+        background: var(--color-surface-inset);
+        color: var(--color-text);
+        outline: none;
+    }
+
+    @keyframes shimmer {
+        0% { background-position: 200% 0; }
+        100% { background-position: -200% 0; }
+    }
+</style>

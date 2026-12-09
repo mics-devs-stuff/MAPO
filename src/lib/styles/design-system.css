@@ -1,0 +1,294 @@
+@font-face {
+    font-family: 'Geist Pixel';
+    src: url('./fonts/GeistPixel.ttf') format('truetype');
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+}
+
+:root {
+    color-scheme: light;
+
+    /* Spacing */
+    --space-0: 0;
+    --space-0-5: 2px;
+    --space-0-75: 3px;
+    --space-1: 4px;
+    --space-1-25: 5px;
+    --space-1-5: 6px;
+    --space-1-75: 7px;
+    --space-2: 8px;
+    --space-2-25: 9px;
+    --space-2-5: 10px;
+    --space-3: 12px;
+    --space-3-5: 14px;
+    --space-4: 16px;
+    --space-4-5: 18px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --space-7: 28px;
+    --space-8: 32px;
+    --space-10: 40px;
+    --space-12: 48px;
+    --space-16: 64px;
+    --space-20: 80px;
+
+    /* Border radius */
+    --radius-xs: 2px;
+    --radius-sm: 4px;
+    --radius-md: 6px;
+    --radius-lg: 8px;
+    --radius-xl: 12px;
+    --radius-2xl: 16px;
+    --radius-full: 9999px;
+
+    /* Icon sizes */
+    --icon-size-xs: var(--space-3);
+    --icon-size-sm: var(--space-4);
+    --icon-size-md: var(--space-5);
+    --icon-size-lg: var(--space-6);
+    --icon-size-xl: var(--space-8);
+
+    /* Typography */
+    --font-family-sans: 'Geist Pixel', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    --font-family-mono: 'Monospace', Consolas, 'Liberation Mono', monospace;
+
+    --font-size-2xs: 10px;
+    --font-size-xs: 11px;
+    --font-size-sm: 12px;
+    --font-size-md: 14px;
+    --font-size-base: 16px;
+    --font-size-lg: 18px;
+    --font-size-xl: 20px;
+    --font-size-heading-sm: 22px;
+    --font-size-2xl: 24px;
+    --font-size-3xl: 32px;
+
+    --font-weight-regular: 400;
+    --font-weight-medium: 500;
+    --font-weight-semibold: 600;
+    --font-weight-bold: 700;
+
+    --line-height-tight: 1.25;
+    --line-height-normal: 1.5;
+    --line-height-relaxed: 1.75;
+    --letter-spacing-wide: 0.5px;
+
+    /* Source palette */
+    --palette-brand: #628b48;
+    --palette-white: #ffffff;
+    --palette-neutral-light: #e6e8e6;
+    --palette-neutral: #ced0ce;
+    --palette-black: #191919;
+
+    /* Brand shades derived from the source green */
+    --color-brand-50: color-mix(in srgb, var(--palette-white) 92%, var(--palette-brand));
+    --color-brand-100: color-mix(in srgb, var(--palette-white) 80%, var(--palette-brand));
+    --color-brand-200: color-mix(in srgb, var(--palette-white) 60%, var(--palette-brand));
+    --color-brand-300: color-mix(in srgb, var(--palette-white) 35%, var(--palette-brand));
+    --color-brand-400: color-mix(in srgb, var(--palette-white) 15%, var(--palette-brand));
+    --color-brand-500: var(--palette-brand);
+    --color-brand-600: color-mix(in srgb, var(--palette-brand) 85%, var(--palette-black));
+    --color-brand-700: color-mix(in srgb, var(--palette-brand) 70%, var(--palette-black));
+    --color-brand-800: color-mix(in srgb, var(--palette-brand) 50%, var(--palette-black));
+    --color-brand-900: color-mix(in srgb, var(--palette-brand) 35%, var(--palette-black));
+    --color-brand-950: color-mix(in srgb, var(--palette-brand) 20%, var(--palette-black));
+
+    /* Neutral shades derived from the supplied white, gray, and black */
+    --color-neutral-0: var(--palette-white);
+    --color-neutral-50: color-mix(in srgb, var(--palette-white) 88%, var(--palette-neutral-light));
+    --color-neutral-100: var(--palette-neutral-light);
+    --color-neutral-200: color-mix(in srgb, var(--palette-neutral-light) 55%, var(--palette-neutral));
+    --color-neutral-300: var(--palette-neutral);
+    --color-neutral-400: color-mix(in srgb, var(--palette-neutral) 70%, var(--palette-black));
+    --color-neutral-500: color-mix(in srgb, var(--palette-neutral) 50%, var(--palette-black));
+    --color-neutral-600: color-mix(in srgb, var(--palette-neutral) 30%, var(--palette-black));
+    --color-neutral-700: color-mix(in srgb, var(--palette-neutral) 18%, var(--palette-black));
+    --color-neutral-800: color-mix(in srgb, var(--palette-white) 12%, var(--palette-black));
+    --color-neutral-900: color-mix(in srgb, var(--palette-white) 5%, var(--palette-black));
+    --color-neutral-950: var(--palette-black);
+
+    --color-overlay: rgba(25, 25, 25, 0.6);
+    --color-drop-overlay: rgba(25, 25, 25, 0.9);
+    --color-tile-overlay: rgba(25, 25, 25, 0.88);
+    --color-overlay-foreground: var(--palette-white);
+    --color-overlay-muted: var(--palette-neutral-light);
+    --color-shadow: rgba(25, 25, 25, 0.3);
+    --color-shadow-strong: rgba(25, 25, 25, 0.5);
+
+    /* Light theme */
+    --color-background: var(--color-neutral-0);
+    --color-surface: var(--color-neutral-50);
+    --color-surface-raised: var(--color-neutral-100);
+    --color-surface-soft: var(--color-neutral-50);
+    --color-surface-hover: var(--color-neutral-200);
+    --color-surface-active: var(--color-neutral-300);
+    --color-surface-inset: var(--color-neutral-100);
+    --color-surface-selected: var(--color-brand-100);
+    --color-border: var(--color-neutral-300);
+    --color-border-strong: var(--color-neutral-950);
+    --color-text: var(--color-neutral-950);
+    --color-text-secondary: var(--color-neutral-800);
+    --color-text-muted: var(--color-neutral-600);
+    --color-text-subtle: var(--color-neutral-500);
+    --color-accent: var(--color-brand-700);
+    --color-accent-hover: var(--color-brand-800);
+    --color-accent-foreground: var(--palette-white);
+    --color-selection: var(--color-brand-100);
+    --color-selection-text: var(--color-neutral-950);
+    --color-success: var(--color-brand-700);
+    --color-success-container: var(--color-brand-100);
+    --color-error: var(--color-neutral-950);
+    --color-error-container: var(--color-neutral-100);
+    --color-danger: #b0413e;
+    --color-danger-container: #f6e8e7;
+    --color-danger-foreground: #762824;
+    --color-danger-container-hover: #ebd0ce;
+    --color-warning: #e07f00;
+    --color-warning-container: #fbf0e0;
+    --color-warning-foreground: #663900;
+    --color-warning-container-hover: #f2ddbe;
+    --color-skeleton: var(--color-neutral-200);
+    --color-skeleton-highlight: var(--color-neutral-100);
+}
+
+button,
+input {
+    font-family: inherit;
+}
+
+button {
+    border: 2px solid var(--color-border-strong);
+}
+
+.ds-border {
+    border: 2px solid var(--color-border-strong);
+}
+
+.button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    padding: var(--space-2-5) var(--space-3-5);
+    border: 2px solid var(--color-border-strong);
+    border-radius: var(--radius-md);
+    font-size: var(--font-size-md);
+    font-weight: var(--font-weight-medium);
+    line-height: var(--line-height-tight);
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s, opacity 0.15s;
+}
+
+.button:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+
+.button:focus-visible,
+.button-icon:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.button-primary {
+    background: var(--color-accent);
+    color: var(--color-accent-foreground);
+}
+
+.button-primary:hover:not(:disabled) {
+    background: var(--color-accent-hover);
+}
+
+.button-secondary {
+    background: var(--color-surface-hover);
+    color: var(--color-text-secondary);
+}
+
+.button-secondary:hover:not(:disabled) {
+    background: var(--color-surface-active);
+}
+
+.button-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 2px solid var(--color-border-strong);
+    border-radius: var(--radius-xs);
+    background: var(--color-surface-hover);
+    color: var(--color-text-muted);
+    font: inherit;
+    font-size: var(--font-size-md);
+    line-height: var(--line-height-tight);
+    cursor: pointer;
+}
+
+.button-icon-overlay {
+    background: var(--color-tile-overlay);
+    color: var(--color-overlay-foreground);
+}
+
+.button-icon-danger {
+    background: var(--color-danger-container);
+    color: var(--color-danger-foreground);
+}
+
+.button-icon-warning {
+    background: var(--color-warning-container);
+    color: var(--color-warning-foreground);
+}
+
+.button-icon:hover {
+    background: var(--color-surface-active);
+    color: var(--color-text);
+}
+
+.button-icon-danger:hover {
+    background: var(--color-danger-container-hover);
+    color: var(--color-danger-foreground);
+}
+
+.button-icon-warning:hover {
+    background: var(--color-warning-container-hover);
+    color: var(--color-warning-foreground);
+}
+
+:root[data-theme='dark'] {
+    color-scheme: dark;
+
+    --color-background: var(--color-neutral-950);
+    --color-surface: var(--color-neutral-900);
+    --color-surface-raised: var(--color-neutral-900);
+    --color-surface-soft: var(--color-neutral-800);
+    --color-surface-hover: var(--color-neutral-800);
+    --color-surface-active: var(--color-neutral-700);
+    --color-surface-inset: var(--color-neutral-900);
+    --color-surface-selected: var(--color-brand-900);
+    --color-border: var(--color-neutral-700);
+    --color-border-strong: var(--color-neutral-0);
+    --color-text: var(--color-neutral-100);
+    --color-text-secondary: var(--color-neutral-200);
+    --color-text-muted: var(--color-neutral-300);
+    --color-text-subtle: var(--color-neutral-400);
+    --color-accent: var(--color-brand-400);
+    --color-accent-hover: var(--color-brand-300);
+    --color-accent-foreground: var(--palette-black);
+    --color-selection: var(--color-brand-900);
+    --color-selection-text: var(--color-neutral-100);
+    --color-success: var(--color-brand-300);
+    --color-success-container: var(--color-brand-950);
+    --color-error: var(--color-neutral-100);
+    --color-error-container: var(--color-neutral-800);
+    --color-danger: #e0807c;
+    --color-danger-container: #502321;
+    --color-danger-foreground: #f3c4c1;
+    --color-danger-container-hover: #71332f;
+    --color-warning: #ffb34d;
+    --color-warning-container: #573200;
+    --color-warning-foreground: #ffe0b0;
+    --color-warning-container-hover: #754500;
+    --color-skeleton: var(--color-neutral-800);
+    --color-skeleton-highlight: var(--color-neutral-700);
+}

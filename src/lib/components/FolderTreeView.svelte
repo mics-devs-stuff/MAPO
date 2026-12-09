@@ -1,0 +1,251 @@
+<script lang="ts">
+    import { untrack } from 'svelte';
+    import { ask, confirm } from '@tauri-apps/plugin-dialog';
+    import { getPhotosInFolder } from '../api/tauri';
+    import { libraryVersion } from '../stores/app';
+    import {
+        expandedFolders,
+        folderFilterResults,
+        folders,
+        toggleFolder,
+    } from '../stores/folders';
+    import { onSelectFolder } from '../stores/folderView';
+    import { openPhotoViewer } from '../stores/photoViewer';
+    import {
+        movePhoto,
+        removeFolder,
+        removePhoto,
+        renameFolderItem,
+        renamePhotoItem,
+    } from '../stores/library';
+    import type { Folder, PhotoMeta } from '../types';
+    import FolderAccordionNode from './FolderAccordionNode.svelte';
+    import FolderSearch from './FolderSearch.svelte';
+    import { notifyError } from '../stores/notifications';
+
+    let photosByFolder = $state<Map<number, PhotoMeta[]>>(new Map());
+    let loading = $state<Set<number>>(new Set());
+    let failedFolders = $state<Set<number>>(new Set());
+    let requestSequence = new Map<number, number>();
+
+    $effect(() => {
+        const ids = Array.from($expandedFolders);
+        const version = $libraryVersion;
+        untrack(() => {
+            for (const id of ids) void loadFolder(id, version);
+        });
+    });
+
+    async function loadFolder(folderId: number, version: number) {
+        const sequence = (requestSequence.get(folderId) ?? 0) + 1;
+        requestSequence.set(folderId, sequence);
+        loading = new Set(loading).add(folderId);
+        const nextFailed = new Set(failedFolders);
+        nextFailed.delete(folderId);
+        failedFolders = nextFailed;
+        try {
+            const folderPhotos = await getPhotosInFolder(folderId);
+            if (requestSequence.get(folderId) !== sequence || version !== $libraryVersion) {
+                return;
+            }
+            const next = new Map(photosByFolder);
+            next.set(folderId, folderPhotos);
+            photosByFolder = next;
+        } catch (error) {
+            if (requestSequence.get(folderId) === sequence) {
+                failedFolders = new Set(failedFolders).add(folderId);
+                notifyError(error);
+            }
+        } finally {
+            if (requestSequence.get(folderId) === sequence) {
+                const next = new Set(loading);
+                next.delete(folderId);
+                loading = next;
+            }
+        }
+    }
+
+    function handleToggle(folderId: number) {
+        toggleFolder(folderId);
+        onSelectFolder(folderId);
+    }
+
+    async function handleMove(photoId: number, targetFolderId: number) {
+        try {
+            await movePhoto(photoId, targetFolderId);
+            expandedFolders.update((ids) => new Set(ids).add(targetFolderId));
+            onSelectFolder(targetFolderId);
+        } catch (error) {
+            notifyError(error);
+        }
+    }
+
+    function handleOpenPhoto(folderId: number, photoId: number) {
+        const searchResults = $folderFilterResults.matchingPhotosByFolder.get(folderId);
+        openPhotoViewer(
+            searchResults?.length
+                ? searchResults
+                : photosByFolder.get(folderId) ?? [],
+            photoId
+        );
+    }
+
+    async function handleRenamePhoto(photo: PhotoMeta, newName: string) {
+        await renamePhotoItem(photo.id, newName);
+    }
+
+    async function handleDeletePhoto(photo: PhotoMeta, fromDisk: boolean) {
+        try {
+            const approved = await confirm(
+                fromDisk
+                    ? `Delete "${photo.file_name}" definitively from the disk?`
+                    : `Remove "${photo.file_name}" only from MAPO? The file will remain on the disk.`,
+                { title: 'MAPO', kind: fromDisk ? 'warning' : 'info' }
+            );
+            if (!approved) return;
+            await removePhoto(photo.id, fromDisk);
+        } catch (error) {
+            notifyError(error);
+        }
+    }
+
+    async function handleRenameFolder(folder: Folder, newName: string) {
+        const trimmedName = newName.trim();
+        if (!trimmedName || trimmedName === folder.name) return;
+        const renameOnDisk = await ask(
+            'Rename this folder on disk too? Choose No to rename it only in MAPO.',
+            { title: 'MAPO', kind: 'info' }
+        );
+        await renameFolderItem(folder.id, trimmedName, renameOnDisk);
+    }
+
+    async function handleDeleteFolder(folder: Folder, fromDisk: boolean) {
+        try {
+            const approved = await confirm(
+                fromDisk
+                    ? `ATTENTION: delete "${folder.name}" definitively from the disk?`
+                    : `Remove "${folder.name}" only from MAPO? The files will remain on the disk.`,
+                { title: 'MAPO', kind: 'warning' }
+            );
+            if (!approved) return;
+            await removeFolder(folder.id, fromDisk);
+        } catch (error) {
+            notifyError(error);
+        }
+    }
+</script>
+
+<div class="folder-tree-view">
+    <header>
+        <div>
+            <h2>Folders</h2>
+            <p>Open a folder and drag photos to another folder to move them.</p>
+        </div>
+        <span>{$folders.length === 1 ? '1 Folder' : `${$folders.length} Folders`}</span>
+    </header>
+
+    <div class="search-wrap">
+        <FolderSearch />
+    </div>
+    <p class="search-count" aria-live="polite">
+        {$folderFilterResults.hasQuery
+            ? `${$folderFilterResults.folderMatchCount} folders · ${$folderFilterResults.photoMatchCount} photos`
+            : `${$folderFilterResults.totalFolderCount} folders`}
+    </p>
+
+    <div class="accordion">
+        {#each $folderFilterResults.tree.get(null) ?? [] as folder (folder.id)}
+            <FolderAccordionNode
+                {folder}
+                depth={0}
+                children={$folderFilterResults.tree}
+                expanded={$expandedFolders}
+                searchExpanded={$folderFilterResults.expandedFolderIds}
+                searchPhotosByFolder={$folderFilterResults.matchingPhotosByFolder}
+                isSearching={$folderFilterResults.hasQuery}
+                {photosByFolder}
+                {loading}
+                {failedFolders}
+                onToggle={handleToggle}
+                onMove={handleMove}
+                onOpenPhoto={handleOpenPhoto}
+                onRenameFolder={handleRenameFolder}
+                onDeleteFolder={handleDeleteFolder}
+                onRenamePhoto={handleRenamePhoto}
+                onDeletePhoto={handleDeletePhoto}
+            />
+        {/each}
+
+        {#if $folderFilterResults.folderMatchCount === 0 &&
+            $folderFilterResults.photoMatchCount === 0}
+            <div class="empty">
+                <h3>{$folders.length === 0 ? 'No folders' : 'No matching folders'}</h3>
+                <p>
+                    {$folders.length === 0
+                        ? 'Import a folder from the sidebar to get started.'
+                        : 'Try a different folder name.'}
+                </p>
+            </div>
+        {/if}
+    </div>
+</div>
+
+<style>
+    .folder-tree-view {
+        height: 100%;
+        overflow-y: auto;
+        padding: var(--space-6);
+    }
+
+    header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: var(--space-5);
+        margin-bottom: var(--space-4-5);
+    }
+
+    header h2 {
+        margin: 0 0 var(--space-1-25);
+        font-size: var(--font-size-xl);
+    }
+
+    header p,
+    header span {
+        margin: 0;
+        color: var(--color-text-muted);
+        font-size: var(--font-size-sm);
+    }
+
+    .search-wrap {
+        margin-bottom: var(--space-2);
+    }
+
+    .search-count {
+        margin: 0 0 var(--space-3);
+        color: var(--color-text-muted);
+        font-size: var(--font-size-sm);
+    }
+
+    .accordion {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-3);
+    }
+
+    .empty {
+        padding: var(--space-20) var(--space-5);
+        color: var(--color-text-muted);
+        text-align: center;
+    }
+
+    .empty h3 {
+        margin: 0 0 var(--space-2);
+        color: var(--color-text-secondary);
+    }
+
+    .empty p {
+        margin: 0;
+        font-size: var(--font-size-md);
+    }
+</style>

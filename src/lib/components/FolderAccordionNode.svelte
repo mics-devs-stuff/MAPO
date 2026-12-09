@@ -1,0 +1,426 @@
+<script lang="ts">
+    import { tick } from 'svelte';
+    import type { Folder, PhotoMeta } from '../types';
+    import { activeFolderId } from '../stores/folderView';
+    import { photoDropTargetFolderId } from '../stores/app';
+    import { IconName } from '../types/icons';
+    import '../styles/folder-tree.css';
+    import Icon from './Icon.svelte';
+    import PhotoTile from './PhotoTile.svelte';
+    import { notifyError } from '../stores/notifications';
+    import { tooltip } from '../actions/tooltip';
+
+    export let folder: Folder;
+    export let depth = 0;
+    export let children: Map<number | null, Folder[]>;
+    export let expanded: Set<number>;
+    export let searchExpanded: Set<number>;
+    export let searchPhotosByFolder: Map<number, PhotoMeta[]>;
+    export let isSearching: boolean;
+    export let photosByFolder: Map<number, PhotoMeta[]>;
+    export let loading: Set<number>;
+    export let failedFolders: Set<number>;
+    export let onToggle: (folderId: number) => void;
+    export let onMove: (photoId: number, folderId: number) => Promise<void>;
+    export let onOpenPhoto: (folderId: number, photoId: number) => void;
+    export let onRenameFolder: (folder: Folder, newName: string) => void | Promise<void>;
+    export let onDeleteFolder: (folder: Folder, fromDisk: boolean) => void;
+    export let onRenamePhoto: (
+        photo: PhotoMeta,
+        newName: string
+    ) => void | Promise<void>;
+    export let onDeletePhoto: (photo: PhotoMeta, fromDisk: boolean) => void;
+
+    $: subFolders = children.get(folder.id) ?? [];
+    $: folderPhotos = photosByFolder.get(folder.id) ?? [];
+    $: visiblePhotos = isSearching
+        ? searchPhotosByFolder.get(folder.id) ?? []
+        : folderPhotos;
+    $: isExpanded = expanded.has(folder.id) || searchExpanded.has(folder.id);
+    let editingName = false;
+    let savingRename = false;
+    let draftName = '';
+    let nameInput: HTMLInputElement | null = null;
+
+    function handleDragOver(event: DragEvent) {
+        event.preventDefault();
+        event.stopPropagation();
+        const section = event.currentTarget as HTMLElement;
+        const bounds = section.getBoundingClientRect();
+        const inside =
+            event.clientX >= bounds.left &&
+            event.clientX < bounds.right &&
+            event.clientY >= bounds.top &&
+            event.clientY < bounds.bottom;
+        photoDropTargetFolderId.set(inside ? folder.id : null);
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    }
+
+    function handleDragLeave(event: DragEvent) {
+        event.stopPropagation();
+        const nextTarget = event.relatedTarget as Node | null;
+        if (!nextTarget || !(event.currentTarget as HTMLElement).contains(nextTarget)) {
+            photoDropTargetFolderId.set(null);
+        }
+    }
+
+    async function handleDrop(event: DragEvent) {
+        event.preventDefault();
+        event.stopPropagation();
+        photoDropTargetFolderId.set(null);
+        const photoId = Number(
+            event.dataTransfer?.getData('application/x-mappo-photo-id')
+        );
+        if (!Number.isInteger(photoId) || photoId <= 0) return;
+        await onMove(photoId, folder.id);
+    }
+
+    async function beginRename() {
+        draftName = folder.name;
+        editingName = true;
+        await tick();
+        nameInput?.focus();
+        nameInput?.select();
+    }
+
+    async function saveRename() {
+        if (savingRename) return;
+        const newName = draftName.trim();
+        if (!newName || newName === folder.name) {
+            editingName = false;
+            return;
+        }
+
+        savingRename = true;
+        try {
+            await onRenameFolder(folder, newName);
+            editingName = false;
+        } catch (error) {
+            notifyError(error);
+            nameInput?.focus();
+        } finally {
+            savingRename = false;
+        }
+    }
+
+    function cancelRename() {
+        if (savingRename) return;
+        editingName = false;
+    }
+
+    function handleRenameKeydown(event: KeyboardEvent) {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            editingName = false;
+        }
+    }
+
+    function handleHeaderPointerUp(event: PointerEvent) {
+        const target = event.target as HTMLElement;
+        if (target.closest('.folder-actions, .folder-rename')) return;
+        onToggle(folder.id);
+    }
+
+    function handleToggleKeydown(event: KeyboardEvent) {
+        if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return;
+        event.preventDefault();
+        event.stopPropagation();
+        onToggle(folder.id);
+    }
+</script>
+
+<section
+    class="folder-section ds-border"
+    data-folder-id={folder.id}
+    style="--depth: {depth};"
+    aria-label={`Contents of folder ${folder.name}`}
+    ondragover={handleDragOver}
+    ondragleave={handleDragLeave}
+    ondrop={handleDrop}
+>
+    <div
+        class="folder-header folder-interactive"
+        class:active={$activeFolderId === folder.id}
+        class:drop-target={$photoDropTargetFolderId === folder.id}
+        role="group"
+        aria-label={`Folder ${folder.name}`}
+        onpointerup={handleHeaderPointerUp}
+    >
+        {#if editingName}
+            <form
+                class="folder-rename"
+                onsubmit={(event) => {
+                    event.preventDefault();
+                    void saveRename();
+                }}
+            >
+                <input
+                    bind:this={nameInput}
+                    bind:value={draftName}
+                    disabled={savingRename}
+                    aria-label={`Name of folder ${folder.name}`}
+                    onkeydown={handleRenameKeydown}
+                />
+                <button
+                    class="button button-primary"
+                    type="submit"
+                    disabled={savingRename}
+                    use:tooltip
+                >
+                    {savingRename ? 'Saving…' : 'Save'}
+                </button>
+                <button
+                    class="button button-secondary"
+                    type="button"
+                    disabled={savingRename}
+                    use:tooltip
+                    onclick={cancelRename}
+                >Cancel</button>
+            </form>
+        {:else}
+            <div
+                class="folder-toggle"
+                role="button"
+                tabindex="0"
+                aria-expanded={isExpanded}
+                onkeydown={handleToggleKeydown}
+            >
+                <span class="folder-caret" class:expanded={isExpanded}>
+                    <Icon name={IconName.ChevronRight} size="sm" />
+                </span>
+                <span class="folder-icon" style="color: {folder.color_hex}">
+                    <Icon
+                        name={isExpanded ? IconName.OpenedFolder : IconName.Folder}
+                        size="md"
+                    />
+                </span>
+                <span class="folder-name">{folder.name}</span>
+                <span class="count">{isSearching ? visiblePhotos.length : folderPhotos.length}</span>
+            </div>
+            <div class="folder-actions">
+                <button
+                    class="button-icon"
+                    type="button"
+                    title="Rename folder"
+                    aria-label={`Rename ${folder.name}`}
+                    use:tooltip
+                    onclick={(event) => {
+                        event.stopPropagation();
+                        void beginRename();
+                    }}
+                >
+                    <Icon name={IconName.EditPencil} size="md" />
+                </button>
+                <button
+                    class="button-icon button-icon-warning"
+                    type="button"
+                    title="Remove from MAPO"
+                    aria-label={`Remove ${folder.name} from MAPO`}
+                    use:tooltip
+                    onclick={(event) => {
+                        event.stopPropagation();
+                        onDeleteFolder(folder, false);
+                    }}
+                >
+                    <Icon name={IconName.Close} size="md" />
+                </button>
+                <button
+                    class="button-icon button-icon-danger"
+                    type="button"
+                    title="Delete from disk"
+                    aria-label={`Delete ${folder.name} from disk`}
+                    use:tooltip
+                    onclick={(event) => {
+                        event.stopPropagation();
+                        onDeleteFolder(folder, true);
+                    }}
+                >
+                    <Icon name={IconName.TrashCan} size="md" />
+                </button>
+            </div>
+        {/if}
+    </div>
+    {#if isExpanded}
+        <div class="folder-content">
+            {#if isSearching}
+                {#if visiblePhotos.length > 0}
+                    <div class="photo-grid">
+                        {#each visiblePhotos as photo (photo.id)}
+                            <PhotoTile
+                                {photo}
+                                variant="grid"
+                                draggable={true}
+                                onOpen={(photoId) => onOpenPhoto(folder.id, photoId)}
+                                onRename={onRenamePhoto}
+                                onDelete={onDeletePhoto}
+                            />
+                        {/each}
+                    </div>
+                {/if}
+            {:else}
+                {#if loading.has(folder.id)}
+                    <p class="status">Loading…</p>
+                {:else if failedFolders.has(folder.id)}
+                    <p class="status">Could not load photos. Check notifications.</p>
+                {:else if folderPhotos.length > 0}
+                    <div class="photo-grid">
+                        {#each folderPhotos as photo (photo.id)}
+                            <PhotoTile
+                                {photo}
+                                variant="grid"
+                                draggable={true}
+                                onOpen={(photoId) => onOpenPhoto(folder.id, photoId)}
+                                onRename={onRenamePhoto}
+                                onDelete={onDeletePhoto}
+                            />
+                        {/each}
+                    </div>
+                {:else}
+                    <p class="status">No photos in this folder.</p>
+                {/if}
+            {/if}
+
+            {#if subFolders.length > 0}
+                <div class="folder-children accordion-folder-children">
+                    {#each subFolders as child (child.id)}
+                        <svelte:self
+                            folder={child}
+                            depth={depth + 1}
+                            {children}
+                            {expanded}
+                            {searchExpanded}
+                            {searchPhotosByFolder}
+                            {isSearching}
+                            {photosByFolder}
+                            {loading}
+                            {failedFolders}
+                            {onToggle}
+                            {onMove}
+                            {onOpenPhoto}
+                            {onRenameFolder}
+                            {onDeleteFolder}
+                            {onRenamePhoto}
+                            {onDeletePhoto}
+                        />
+                    {/each}
+                </div>
+            {/if}
+        </div>
+    {/if}
+</section>
+
+<style>
+    .folder-section {
+        border-radius: var(--radius-xs);
+        overflow: hidden;
+        background: var(--color-surface);
+    }
+
+    .folder-header {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: var(--space-2-25);
+        padding: var(--space-3) var(--space-3-5) var(--space-3) calc(var(--space-3-5) + var(--depth) * var(--space-3));
+        background: var(--color-surface-soft);
+        color: var(--color-text-secondary);
+        font-size: var(--font-size-md);
+        line-height: var(--line-height-tight);
+        cursor: pointer;
+        user-select: none;
+    }
+
+    .folder-header:hover {
+        background: var(--color-selection);
+        color: var(--color-selection-text);
+    }
+
+    .folder-toggle {
+        min-width: 0;
+        flex: 1;
+        display: flex;
+        align-items: center;
+        gap: var(--space-2-25);
+        padding: 0;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+        font: inherit;
+        text-align: left;
+    }
+
+    .folder-rename {
+        min-width: 0;
+        flex: 1;
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+    }
+
+    .folder-rename input {
+        min-width: 0;
+        flex: 1;
+        padding: var(--space-2) var(--space-2-5);
+        border: 1px solid var(--color-accent);
+        border-radius: var(--radius-md);
+        background: var(--color-surface-inset);
+        color: var(--color-text);
+        font-size: var(--font-size-md);
+        line-height: var(--line-height-tight);
+    }
+
+    .folder-rename .button {
+        padding: var(--space-2) var(--space-2-5);
+        white-space: nowrap;
+    }
+
+    .folder-header .folder-actions {
+        opacity: 0;
+        transition: opacity 0.15s;
+    }
+
+    .folder-header:hover .folder-actions,
+    .folder-header:focus-within .folder-actions {
+        opacity: 1;
+    }
+
+    .folder-name {
+        font-weight: var(--font-weight-semibold);
+        font-size: var(--font-size-md);
+        line-height: var(--line-height-tight);
+    }
+
+    .count {
+        min-width: 24px;
+        padding: var(--space-0-5) var(--space-1-75);
+        border-radius: var(--radius-full);
+        background: var(--color-surface-selected);
+        color: var(--color-text-muted);
+        font-size: var(--font-size-xs);
+        font-weight: var(--font-weight-medium);
+        text-align: center;
+    }
+
+    .folder-content {
+        padding: var(--space-3-5);
+        border-top: 2px solid var(--color-border-strong);
+    }
+
+    .photo-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+        gap: var(--space-3);
+    }
+
+    .accordion-folder-children {
+        gap: var(--space-2-5);
+        margin-top: var(--space-3-5);
+    }
+
+    .status {
+        margin: var(--space-1-5);
+        color: var(--color-text-muted);
+        font-size: var(--font-size-md);
+    }
+
+</style>

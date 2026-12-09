@@ -1,0 +1,577 @@
+<script lang="ts">
+    import {
+        viewMode,
+        stats,
+        scanProgress,
+        isScanning,
+        internalDraggedPhotoId,
+        internalPhotoDrag,
+        photoDropTargetFolderId,
+    } from '../stores/app';
+    import { expandedFolders } from '../stores/folders';
+    import { activeFolderId } from '../stores/folderView';
+    import {
+        DESKTOP_RUNTIME_ERROR,
+        inspectDroppedPaths,
+        isDesktopRuntime,
+        pickFolders,
+    } from '../api/tauri';
+    import {
+        importExternalPhotoPaths,
+        importFolderPaths,
+        movePhoto,
+        refreshLibrary,
+        regenerateMissingThumbnails,
+        removeFolder,
+        rescanAllFolders,
+        rescanFolder,
+    } from '../stores/library';
+    import { onMount, onDestroy } from 'svelte';
+    import { get } from 'svelte/store';
+    import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+    import { getCurrentWebview } from '@tauri-apps/api/webview';
+    import { confirm } from '@tauri-apps/plugin-dialog';
+    import type { ScanProgress } from '../types';
+    import FolderTreePanel from './FolderTreePanel.svelte';
+    import { theme } from '../stores/theme';
+    import Icon from './Icon.svelte';
+    import { IconName } from '../types/icons';
+    import { notify, notifyError } from '../stores/notifications';
+    import { tooltip } from '../actions/tooltip';
+
+    const desktopRuntime = isDesktopRuntime();
+    let unlistenProgress: UnlistenFn | null = null;
+    let unlistenDrop: UnlistenFn | null = null;
+    let isDragOver = false;
+
+    function toggleTheme() {
+        theme.update((current) => (current === 'light' ? 'dark' : 'light'));
+    }
+
+    onMount(async () => {
+        if (!desktopRuntime) {
+            notifyError(DESKTOP_RUNTIME_ERROR);
+            return;
+        }
+
+        try {
+            unlistenProgress = await listen<ScanProgress>('scan:progress', (event) => {
+                scanProgress.set(event.payload);
+            });
+            unlistenDrop = await getCurrentWebview().onDragDropEvent((event) => {
+                if (get(internalPhotoDrag)) {
+                    isDragOver = false;
+                    if (event.payload.type === 'enter' || event.payload.type === 'over') {
+                        const { x, y } = event.payload.position;
+                        photoDropTargetFolderId.set(folderIdAtPosition(x, y));
+                    } else if (event.payload.type === 'drop') {
+                        const photoId = get(internalDraggedPhotoId);
+                        const { x, y } = event.payload.position;
+                        photoDropTargetFolderId.set(null);
+                        if (photoId !== null) void handleInternalNativeDrop(photoId, x, y);
+                    } else {
+                        photoDropTargetFolderId.set(null);
+                    }
+                    return;
+                }
+                if (event.payload.type === 'enter' || event.payload.type === 'over') {
+                    isDragOver = true;
+                    const { x, y } = event.payload.position;
+                    photoDropTargetFolderId.set(folderIdAtPosition(x, y));
+                } else if (event.payload.type === 'leave') {
+                    isDragOver = false;
+                    photoDropTargetFolderId.set(null);
+                } else if (event.payload.type === 'drop') {
+                    isDragOver = false;
+                    const { x, y } = event.payload.position;
+                    photoDropTargetFolderId.set(null);
+                    void handleNativeDrop(event.payload.paths, x, y);
+                }
+            });
+            await refreshLibrary();
+            const repairedCount = await regenerateMissingThumbnails();
+            if (repairedCount > 0) {
+                notify(
+                    `Automatically restored ${repairedCount} missing thumbnail(s).`,
+                    'success'
+                );
+            }
+        } catch (error) {
+            notifyError(error);
+        }
+    });
+
+    onDestroy(() => {
+        unlistenProgress?.();
+        unlistenDrop?.();
+    });
+
+    async function handleAddFolders() {
+        try {
+            const paths = await pickFolders();
+            if (paths && paths.length > 0) await handleImportPaths(paths);
+        } catch (error) {
+            notifyError(error);
+        }
+    }
+
+    async function handleImportPaths(paths: string[]) {
+        if ($isScanning || paths.length === 0) return;
+        isScanning.set(true);
+        scanProgress.set({ current: 0, total: 0, current_file: '' });
+        try {
+            await importFolderPaths(paths);
+        } catch (error) {
+            notifyError(error);
+        } finally {
+            isScanning.set(false);
+            scanProgress.set(null);
+        }
+    }
+
+    function folderIdAtPosition(physicalX: number, physicalY: number): number | null {
+        const scale = window.devicePixelRatio || 1;
+        const x = physicalX / scale;
+        const y = physicalY / scale;
+        const element = document.elementFromPoint(x, y);
+        const folderElement = element?.closest<HTMLElement>(
+            '.folder-tree-view .folder-section[data-folder-id]'
+        );
+        if (!folderElement) return null;
+
+        const bounds = folderElement.getBoundingClientRect();
+        if (x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) {
+            return null;
+        }
+
+        const folderId = Number(folderElement?.dataset.folderId);
+        return Number.isInteger(folderId) && folderId > 0 ? folderId : null;
+    }
+
+    async function handleNativeDrop(paths: string[], x: number, y: number) {
+        if ($isScanning || paths.length === 0) return;
+        const targetFolderId = folderIdAtPosition(x, y);
+
+        try {
+            const dropped = await inspectDroppedPaths(paths);
+            const directories = dropped
+                .filter((entry) => entry.kind === 'directory')
+                .map((entry) => entry.path);
+            const photoPaths = dropped
+                .filter((entry) => entry.kind === 'photo')
+                .map((entry) => entry.path);
+            const unsupportedCount = dropped.filter(
+                (entry) => entry.kind === 'unsupported'
+            ).length;
+
+            if (directories.length > 0) await handleImportPaths(directories);
+            if (photoPaths.length > 0) {
+                if (targetFolderId === null) {
+                    throw new Error(
+                        'Drop photos over a folder or select a destination folder first.'
+                    );
+                }
+                await handleExternalPhotoImport(targetFolderId, photoPaths);
+            }
+            if (unsupportedCount > 0) {
+                notify(
+                    `${unsupportedCount} file ignored because the format is not supported.`,
+                    'error'
+                );
+            }
+        } catch (error) {
+            notifyError(error);
+        }
+    }
+
+    async function handleInternalNativeDrop(photoId: number, x: number, y: number) {
+        const targetFolderId = folderIdAtPosition(x, y);
+        if (targetFolderId === null) {
+            notifyError(new Error('Drop the photo over a destination folder.'));
+            return;
+        }
+        try {
+            await movePhoto(photoId, targetFolderId);
+            expandedFolders.update((ids) => new Set(ids).add(targetFolderId));
+            activeFolderId.set(targetFolderId);
+        } catch (error) {
+            notifyError(error);
+        }
+    }
+
+    async function handleExternalPhotoImport(folderId: number, paths: string[]) {
+        isScanning.set(true);
+        try {
+            await importExternalPhotoPaths(folderId, paths);
+        } finally {
+            isScanning.set(false);
+            scanProgress.set(null);
+        }
+    }
+
+    async function handleDeleteFolder(id: number) {
+        try {
+            const confirmed = await confirm(
+                'Rimuovere questa cartella solo da MAPO? I file resteranno sul disco.'
+            );
+            if (!confirmed) return;
+            await removeFolder(id, false);
+        } catch (error) {
+            notifyError(error);
+        }
+    }
+
+    async function handleRefreshFolders() {
+        if ($isScanning) return;
+        isScanning.set(true);
+        scanProgress.set({ current: 0, total: 0, current_file: '' });
+        try {
+            await rescanAllFolders();
+        } catch (error) {
+            notifyError(error);
+        } finally {
+            isScanning.set(false);
+            scanProgress.set(null);
+        }
+    }
+
+    async function handleScanFolder(id: number) {
+        isScanning.set(true);
+        try {
+            await rescanFolder(id);
+        } catch (error) {
+            notifyError(error);
+        } finally {
+            isScanning.set(false);
+            scanProgress.set(null);
+        }
+    }
+
+    async function handleRegenerateThumbnails() {
+        if ($isScanning) return;
+        isScanning.set(true);
+        try {
+            const count = await regenerateMissingThumbnails();
+            notify(
+                count > 0
+                    ? `Restored ${count} missing thumbnail(s).`
+                    : 'All thumbnails are present.',
+                'success'
+            );
+        } catch (error) {
+            notifyError(error);
+        } finally {
+            isScanning.set(false);
+            scanProgress.set(null);
+        }
+    }
+</script>
+
+<aside class="sidebar">
+    <div class="sidebar-header">
+        <div class="sidebar-heading">
+            <h1>MAPO</h1>
+            <button
+                class="theme-toggle"
+                type="button"
+                aria-label={$theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+                aria-pressed={$theme === 'dark'}
+                title={$theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+                use:tooltip={$theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+                on:click={toggleTheme}
+            >
+                <Icon name={$theme === 'light' ? IconName.Sun : IconName.Moon} size="sm" />
+                <span class="theme-label">{$theme === 'light' ? 'Light' : 'Dark'}</span>
+                <span class="theme-track" aria-hidden="true">
+                    <span class="theme-thumb"></span>
+                </span>
+            </button>
+        </div>
+        <p class="subtitle">Photo Organizer</p>
+    </div>
+
+    <div class="actions">
+        <button
+            class="button button-primary"
+            on:click={handleAddFolders}
+            disabled={$isScanning || !desktopRuntime}
+            aria-label={$isScanning ? 'Scanning folders' : 'Import folder'}
+            use:tooltip={$isScanning ? 'Scanning folders' : 'Import folder'}
+        >
+            <Icon name={IconName.Plus} size="sm" />
+            {$isScanning ? 'Scanning...' : 'Import folder'}
+        </button>
+        <div class="action-buttons">
+            <button
+                class="button-icon"
+                on:click={handleRefreshFolders}
+                disabled={$isScanning || !desktopRuntime}
+                title="Refresh folder list"
+                aria-label="Refresh folder list"
+                use:tooltip
+            >
+                <Icon name={IconName.Refresh} size="sm" />
+            </button>
+            <button
+                class="button-icon"
+                on:click={handleRegenerateThumbnails}
+                disabled={$isScanning || !desktopRuntime}
+                title="Regenerate missing thumbnails"
+                aria-label="Check missing thumbnails"
+                use:tooltip
+            >
+                <Icon name={IconName.About} size="sm" />
+            </button>
+        </div>
+    </div>
+
+    {#if isDragOver}
+        <div class="drop-overlay">
+            <div>
+                <strong>Drop photos or folders</strong>
+                <span>Photos will be copied to the destination folder</span>
+            </div>
+        </div>
+    {/if}
+
+    {#if $scanProgress && $isScanning}
+        <div class="progress-box">
+            <div class="progress-label">{$scanProgress.current} / {$scanProgress.total}</div>
+            <div class="progress-bar">
+                <div
+                    class="progress-fill"
+                    style="width: {$scanProgress.total > 0
+                        ? ($scanProgress.current / $scanProgress.total) * 100
+                        : 0}%"
+                ></div>
+            </div>
+        </div>
+    {/if}
+    <div class="mode-switcher">
+        <button
+            class="button mode-btn"
+            class:active={$viewMode === 'folders'}
+            aria-label="Folder view"
+            aria-pressed={$viewMode === 'folders'}
+            use:tooltip
+            on:click={() => viewMode.set('folders')}
+        >
+            <Icon name={IconName.Folder} size="sm" />
+        </button>
+        <button
+            class="button mode-btn"
+            class:active={$viewMode === 'color'}
+            aria-label="Color view"
+            aria-pressed={$viewMode === 'color'}
+            use:tooltip
+            disabled={true}
+            on:click={() => viewMode.set('color')}
+        >
+            <Icon name={IconName.Picture} size="sm" />
+        </button>
+    </div>
+
+    <FolderTreePanel onDelete={handleDeleteFolder} onScan={handleScanFolder} />
+
+    <div class="stats">
+        <div class="stat-row">
+            <span>Total</span>
+            <strong>{$stats.total}</strong>
+        </div>
+        <div class="stat-row">
+            <span>Memory</span>
+            <strong>{$stats.totalSizeMB} MB</strong>
+        </div>
+    </div>
+</aside>
+
+<style>
+    .sidebar {
+        width: 280px;
+        height: 100vh;
+        background: var(--color-surface-raised);
+        color: var(--color-text);
+        display: flex;
+        flex-direction: column;
+        border-right: 2px solid var(--color-border-strong);
+        overflow: hidden;
+    }
+
+    .sidebar-header {
+        padding: var(--space-5) var(--space-5) var(--space-4);
+    }
+
+    .sidebar-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-2);
+    }
+
+    .sidebar-header h1 {
+        margin: 0;
+        font-size: var(--font-size-heading-sm);
+        font-weight: var(--font-weight-bold);
+    }
+
+    .theme-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-1);
+        padding: var(--space-0-5) var(--space-1);
+        border: 2px solid var(--color-border-strong);
+        border-radius: var(--radius-full);
+        background: var(--color-surface);
+        color: var(--color-text-secondary);
+        cursor: pointer;
+        font: inherit;
+        font-size: var(--font-size-xs);
+    }
+
+    .theme-toggle:hover {
+        background: var(--color-surface-hover);
+    }
+
+    .theme-toggle:focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 2px;
+    }
+
+    .theme-label {
+        min-width: 28px;
+    }
+
+    .theme-track {
+        display: flex;
+        align-items: center;
+        width: 28px;
+        height: 16px;
+        padding: 2px;
+        border-radius: var(--radius-full);
+        background: var(--color-neutral-500);
+        transition: background 0.15s;
+    }
+
+    .theme-thumb {
+        width: 12px;
+        height: 12px;
+        border-radius: var(--radius-full);
+        background: var(--palette-white);
+        transition: transform 0.15s;
+    }
+
+    .theme-toggle[aria-pressed='true'] .theme-track {
+        background: var(--color-accent);
+    }
+
+    .theme-toggle[aria-pressed='true'] .theme-thumb {
+        transform: translateX(12px);
+    }
+
+    .subtitle {
+        margin: var(--space-1) 0 0;
+        font-size: var(--font-size-sm);
+        color: var(--color-text-muted);
+    }
+
+    .actions {
+        padding: 0 var(--space-5);
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        .action-buttons {
+            display: flex;
+            gap: var(--space-2);
+        }
+    }
+
+    .drop-overlay {
+        position: fixed;
+        inset: var(--space-4);
+        z-index: 1000;
+        display: grid;
+        place-items: center;
+        border: 2px dashed var(--color-accent);
+        border-radius: var(--radius-xs);
+        background: var(--color-drop-overlay);
+        pointer-events: none;
+    }
+
+    .drop-overlay div {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        align-items: center;
+        color: var(--color-overlay-foreground);
+    }
+
+    .drop-overlay span {
+        color: var(--color-overlay-muted);
+        font-size: var(--font-size-md);
+    }
+
+    .progress-box {
+        margin: var(--space-3) var(--space-5) 0;
+        padding: var(--space-2-5);
+        background: var(--color-surface-inset);
+        border-radius: var(--radius-md);
+        font-size: var(--font-size-xs);
+    }
+
+    .progress-label {
+        color: var(--color-text-secondary);
+        margin-bottom: var(--space-1-5);
+    }
+
+    .progress-bar {
+        height: var(--space-0-75);
+        background: var(--color-surface-active);
+        border-radius: var(--radius-xs);
+        overflow: hidden;
+    }
+
+    .progress-fill {
+        height: 100%;
+        background: var(--color-accent);
+        transition: width 0.2s;
+    }
+
+    .mode-switcher {
+        display: flex;
+        gap: var(--space-1);
+        margin: var(--space-5) var(--space-5) var(--space-4);
+        padding: var(--space-1);
+        background: var(--color-surface-inset);
+        border-radius: var(--radius-xs);
+    }
+
+    .mode-btn {
+        flex: 1;
+        min-height: 36px;
+        background: transparent;
+        color: var(--color-text-muted);
+        padding: var(--space-2);
+    }
+
+    .mode-btn.active {
+        background: var(--color-surface-selected);
+        color: var(--color-selection-text);
+    }
+
+    .stats {
+        padding: var(--space-3) var(--space-5);
+        border-top: 1px solid var(--color-border);
+        font-size: var(--font-size-sm);
+    }
+
+    .stat-row {
+        display: flex;
+        justify-content: space-between;
+        padding: var(--space-1) 0;
+        color: var(--color-text-muted);
+    }
+
+    .stat-row strong {
+        color: var(--color-text);
+    }
+</style>
