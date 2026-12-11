@@ -158,11 +158,11 @@ input {
 }
 
 button {
-    border: 2px solid var(--color-border-strong);
+    border: 1px solid var(--color-border-strong);
 }
 
 .ds-border {
-    border: 2px solid var(--color-border-strong);
+    border: 1px solid var(--color-border-strong);
 }
 
 .button {
@@ -171,8 +171,7 @@ button {
     justify-content: center;
     gap: var(--space-2);
     padding: var(--space-2-5) var(--space-3-5);
-    border: 2px solid var(--color-border-strong);
-    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border-strong);
     font-size: var(--font-size-md);
     font-weight: var(--font-weight-medium);
     line-height: var(--line-height-tight);
@@ -215,7 +214,7 @@ button {
     width: 28px;
     height: 28px;
     padding: 0;
-    border: 2px solid var(--color-border-strong);
+    border: 1px solid var(--color-border-strong);
     border-radius: var(--radius-xs);
     background: var(--color-surface-hover);
     color: var(--color-text-muted);
@@ -267,9 +266,9 @@ button {
     --color-surface-inset: var(--color-neutral-900);
     --color-surface-selected: var(--color-brand-900);
     --color-border: var(--color-neutral-700);
-    --color-border-strong: var(--color-neutral-0);
-    --color-text: var(--color-neutral-100);
-    --color-text-secondary: var(--color-neutral-200);
+    --color-border-strong: var(--color-neutral-600);
+    --color-text: var(--color-neutral-400);
+    --color-text-secondary: var(--color-neutral-300);
     --color-text-muted: var(--color-neutral-300);
     --color-text-subtle: var(--color-neutral-400);
     --color-accent: var(--color-brand-400);

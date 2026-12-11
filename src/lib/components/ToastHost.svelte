@@ -52,8 +52,7 @@
         align-items: flex-start;
         gap: var(--space-2-5);
         padding: var(--space-3);
-        border: 2px solid var(--color-border-strong);
-        border-radius: var(--radius-md);
+        border: 1px solid var(--color-border-strong);
         background: var(--color-surface-raised);
         color: var(--color-text);
         box-shadow: 0 6px 24px var(--color-shadow-strong);
@@ -94,7 +93,6 @@
         place-items: center;
         padding: 0;
         border: 0;
-        border-radius: var(--radius-sm);
         background: transparent;
         color: inherit;
         cursor: pointer;

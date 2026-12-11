@@ -1,8 +1,23 @@
 let nextTooltipId = 0;
 
-export function tooltip(node: HTMLElement, label?: string) {
+interface TooltipOptions {
+    label?: string;
+    focus?: boolean;
+}
+
+function tooltipLabel(
+    node: HTMLElement,
+    value?: string | TooltipOptions,
+    originalTitle?: string | null
+): string {
+    const label = typeof value === 'string' ? value : value?.label;
+    return label || originalTitle || node.getAttribute('aria-label') || node.textContent?.trim() || '';
+}
+
+export function tooltip(node: HTMLElement, value?: string | TooltipOptions) {
     const originalTitle = node.getAttribute('title');
-    let text = label || originalTitle || node.getAttribute('aria-label') || node.textContent?.trim() || '';
+    let text = tooltipLabel(node, value, originalTitle);
+    let showOnFocus = typeof value === 'object' ? value.focus !== false : true;
     const tooltipElement = document.createElement('span');
     const tooltipId = `mappo-tooltip-${++nextTooltipId}`;
     tooltipElement.id = tooltipId;
@@ -16,6 +31,7 @@ export function tooltip(node: HTMLElement, label?: string) {
     const previousDescription = node.getAttribute('aria-describedby');
 
     function show() {
+        if (!showOnFocus && node.matches(':focus')) return;
         if (!text || node.matches(':disabled')) return;
         tooltipElement.textContent = text;
         tooltipElement.hidden = false;
@@ -45,20 +61,27 @@ export function tooltip(node: HTMLElement, label?: string) {
         else node.removeAttribute('aria-describedby');
     }
 
+    function handleFocus() {
+        if (showOnFocus) show();
+        else hide();
+    }
+
     node.addEventListener('pointerenter', show);
     node.addEventListener('pointerleave', hide);
-    node.addEventListener('focus', show);
+    node.addEventListener('focus', handleFocus);
     node.addEventListener('blur', hide);
 
     return {
-        update(nextLabel?: string) {
-            text = nextLabel || originalTitle || node.getAttribute('aria-label') || node.textContent?.trim() || '';
+        update(nextValue?: string | TooltipOptions) {
+            text = tooltipLabel(node, nextValue, originalTitle);
+            showOnFocus = typeof nextValue === 'object' ? nextValue.focus !== false : true;
             tooltipElement.textContent = text;
+            if (!showOnFocus && node.matches(':focus')) hide();
         },
         destroy() {
             node.removeEventListener('pointerenter', show);
             node.removeEventListener('pointerleave', hide);
-            node.removeEventListener('focus', show);
+            node.removeEventListener('focus', handleFocus);
             node.removeEventListener('blur', hide);
             if (originalTitle) node.setAttribute('title', originalTitle);
             hide();

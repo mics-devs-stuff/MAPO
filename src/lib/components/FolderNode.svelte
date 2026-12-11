@@ -121,7 +121,7 @@
                     <Icon name={IconName.ChevronRight} size="sm" />
                 </span>
             {/if}
-            <span class="folder-icon" style="color: {folder.color_hex}">
+            <span class="folder-icon">
                 <Icon
                     name={isExpanded ? IconName.OpenedFolder : IconName.Folder}
                     size="md"
@@ -183,7 +183,6 @@
         background: transparent;
         color: var(--color-text-secondary);
         padding: var(--space-1-5) var(--space-2);
-        border-radius: var(--radius-sm);
         cursor: pointer;
         font-size: var(--font-size-md);
         text-align: left;

@@ -12,6 +12,8 @@
     import { activeFolderId } from '../stores/folderView';
     import {
         DESKTOP_RUNTIME_ERROR,
+        clearGeneratedCache,
+        getGeneratedCacheReclaimableBytes,
         inspectDroppedPaths,
         isDesktopRuntime,
         pickFolders,
@@ -43,6 +45,9 @@
     let unlistenProgress: UnlistenFn | null = null;
     let unlistenDrop: UnlistenFn | null = null;
     let isDragOver = false;
+    let reclaimableCacheBytes: number | null = null;
+    let clearingCache = false;
+    let cacheSizeRefreshTimer: number | undefined;
 
     function toggleTheme() {
         theme.update((current) => (current === 'light' ? 'dark' : 'light'));
@@ -53,6 +58,11 @@
             notifyError(DESKTOP_RUNTIME_ERROR);
             return;
         }
+
+        void refreshCacheSize();
+        cacheSizeRefreshTimer = window.setInterval(() => {
+            void refreshCacheSize();
+        }, 60_000);
 
         try {
             unlistenProgress = await listen<ScanProgress>('scan:progress', (event) => {
@@ -104,6 +114,9 @@
     onDestroy(() => {
         unlistenProgress?.();
         unlistenDrop?.();
+        if (cacheSizeRefreshTimer !== undefined) {
+            window.clearInterval(cacheSizeRefreshTimer);
+        }
     });
 
     async function handleAddFolders() {
@@ -265,6 +278,48 @@
             scanProgress.set(null);
         }
     }
+
+    async function refreshCacheSize() {
+        if (!desktopRuntime) return;
+        try {
+            reclaimableCacheBytes = await getGeneratedCacheReclaimableBytes();
+        } catch (error) {
+            reclaimableCacheBytes = null;
+            notifyError(error);
+        }
+    }
+
+    function formatCacheSize(bytes: number): string {
+        if (bytes >= 1024 * 1024 * 1024) {
+            return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+        }
+        if (bytes >= 1024 * 1024) {
+            return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+        }
+        if (bytes >= 1024) {
+            return `${Math.round(bytes / 1024)} KB`;
+        }
+        return `${bytes} B`;
+    }
+
+    async function handleClearGeneratedCache() {
+        if (clearingCache) return;
+        clearingCache = true;
+        try {
+            const reclaimedBytes = await clearGeneratedCache();
+            notify(
+                reclaimedBytes > 0
+                    ? `Cleared ${formatCacheSize(reclaimedBytes)} of generated cache.`
+                    : 'No generated cache files are currently eligible for clearing.',
+                'success'
+            );
+            await refreshCacheSize();
+        } catch (error) {
+            notifyError(error);
+        } finally {
+            clearingCache = false;
+        }
+    }
 </script>
 
 <aside class="sidebar">
@@ -321,6 +376,18 @@
                 use:tooltip
             >
                 <Icon name={IconName.About} size="sm" />
+            </button>
+            <button
+                class="button-icon"
+                on:click={handleClearGeneratedCache}
+                disabled={!desktopRuntime || clearingCache}
+                title="Clear generated cache"
+                aria-label="Clear generated cache"
+                use:tooltip={reclaimableCacheBytes === null
+                    ? 'Clear generated cache; checking reclaimable space'
+                    : `Clear generated cache; ${formatCacheSize(reclaimableCacheBytes)} can be reclaimed`}
+            >
+                <Icon name={IconName.Box} size="sm" />
             </button>
         </div>
     </div>
@@ -419,8 +486,7 @@
         align-items: center;
         gap: var(--space-1);
         padding: var(--space-0-5) var(--space-1);
-        border: 2px solid var(--color-border-strong);
-        border-radius: var(--radius-full);
+        border: 1px solid var(--color-border-strong);
         background: var(--color-surface);
         color: var(--color-text-secondary);
         cursor: pointer;
@@ -447,7 +513,6 @@
         width: 28px;
         height: 16px;
         padding: 2px;
-        border-radius: var(--radius-full);
         background: var(--color-neutral-500);
         transition: background 0.15s;
     }
@@ -455,7 +520,6 @@
     .theme-thumb {
         width: 12px;
         height: 12px;
-        border-radius: var(--radius-full);
         background: var(--palette-white);
         transition: transform 0.15s;
     }
@@ -481,6 +545,7 @@
         gap: var(--space-2);
         .action-buttons {
             display: flex;
+            align-items: center;
             gap: var(--space-2);
         }
     }
@@ -491,8 +556,7 @@
         z-index: 1000;
         display: grid;
         place-items: center;
-        border: 2px dashed var(--color-accent);
-        border-radius: var(--radius-xs);
+        border: 1px dashed var(--color-accent);
         background: var(--color-drop-overlay);
         pointer-events: none;
     }
@@ -514,7 +578,6 @@
         margin: var(--space-3) var(--space-5) 0;
         padding: var(--space-2-5);
         background: var(--color-surface-inset);
-        border-radius: var(--radius-md);
         font-size: var(--font-size-xs);
     }
 
@@ -526,7 +589,6 @@
     .progress-bar {
         height: var(--space-0-75);
         background: var(--color-surface-active);
-        border-radius: var(--radius-xs);
         overflow: hidden;
     }
 
@@ -542,7 +604,6 @@
         margin: var(--space-5) var(--space-5) var(--space-4);
         padding: var(--space-1);
         background: var(--color-surface-inset);
-        border-radius: var(--radius-xs);
     }
 
     .mode-btn {

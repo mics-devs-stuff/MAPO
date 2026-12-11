@@ -4,6 +4,7 @@
     import {
         getFolderSources,
         getPhotoViewerImage,
+        setViewerCachePhotoActive,
         thumbnailSrc,
     } from '../api/tauri';
     import { photos } from '../stores/app';
@@ -23,8 +24,12 @@
     let dialogElement = $state<HTMLDialogElement | null>(null);
     let nameInput = $state<HTMLInputElement | null>(null);
     let destinationFolderId = $state('');
+    let destinationSearch = $state('');
+    let destinationMenuOpen = $state(false);
+    let highlightedDestinationIndex = $state(-1);
     let destinationFolderIds = $state<Set<number>>(new Set());
-    let destinationsLoading = $state(false);
+    let destinationsLoading = $state(true);
+    let destinationsReady = $state(false);
     let destinationsFailed = $state(false);
     let actionBusy = $state(false);
     let editingName = $state(false);
@@ -36,7 +41,14 @@
     let currentPhoto = $derived(
         $photoViewer ? $photoViewer.photos[$photoViewer.currentIndex] : null
     );
-    let viewerOpen = $derived($photoViewer !== null);
+    let availableDestinations = $derived(
+        $folders.filter(
+            (folder) =>
+                folder.id !== currentPhoto?.folder_id &&
+                destinationFolderIds.has(folder.id) &&
+                folder.name.toLowerCase().includes(destinationSearch.trim().toLowerCase())
+        )
+    );
     $effect(() => {
         if ($photoViewer && dialogElement && !dialogElement.open) {
             dialogElement.showModal();
@@ -45,10 +57,10 @@
 
     $effect(() => {
         const folderList = $folders;
-        if (!viewerOpen) return;
-
         let cancelled = false;
         destinationsLoading = true;
+        destinationsReady = false;
+        destinationFolderIds = new Set();
         destinationsFailed = false;
         void Promise.all(
             folderList.map(async (folder) => {
@@ -61,6 +73,7 @@
                     destinationFolderIds = new Set(
                         ids.filter((id): id is number => id !== null)
                     );
+                    destinationsReady = true;
                 }
             })
             .catch((error: unknown) => {
@@ -76,6 +89,23 @@
         return () => {
             cancelled = true;
         };
+    });
+
+    $effect(() => {
+        const photoId = currentPhoto?.id;
+        if (photoId === undefined) return;
+        void setViewerCachePhotoActive(photoId, true).catch(notifyError);
+        return () => {
+            void setViewerCachePhotoActive(photoId, false).catch(notifyError);
+        };
+    });
+
+    $effect(() => {
+        currentPhoto?.id;
+        destinationFolderId = '';
+        destinationSearch = '';
+        destinationMenuOpen = false;
+        highlightedDestinationIndex = -1;
     });
 
     $effect(() => {
@@ -137,6 +167,43 @@
         }
     }
 
+    function selectDestination(folderId: number) {
+        const folder = $folders.find((item) => item.id === folderId);
+        if (!folder) return;
+        destinationFolderId = String(folder.id);
+        destinationSearch = folder.name;
+        destinationMenuOpen = false;
+    }
+
+    function handleDestinationKeydown(event: KeyboardEvent) {
+        if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            destinationMenuOpen = true;
+            if (availableDestinations.length > 0) {
+                highlightedDestinationIndex =
+                    (highlightedDestinationIndex + 1) % availableDestinations.length;
+            }
+        } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            destinationMenuOpen = true;
+            if (availableDestinations.length > 0) {
+                highlightedDestinationIndex =
+                    highlightedDestinationIndex < 0
+                        ? availableDestinations.length - 1
+                        : (highlightedDestinationIndex - 1 + availableDestinations.length) %
+                          availableDestinations.length;
+            }
+        } else if (event.key === 'Enter' && destinationMenuOpen) {
+            event.preventDefault();
+            const folder =
+                availableDestinations[highlightedDestinationIndex] ?? availableDestinations[0];
+            if (folder) selectDestination(folder.id);
+        } else if (event.key === 'Escape' && destinationMenuOpen) {
+            event.preventDefault();
+            destinationMenuOpen = false;
+        }
+    }
+
     async function moveCurrentPhoto() {
         if (!currentPhoto || !destinationFolderId || actionBusy) return;
         const targetId = Number(destinationFolderId);
@@ -153,6 +220,7 @@
             const updated = get(photos).find((photo) => photo.id === photoId);
             if (updated) updatePhotoViewerPhoto(updated);
             destinationFolderId = '';
+            destinationSearch = '';
         } catch (error) {
             notifyError(error);
         } finally {
@@ -182,12 +250,16 @@
             navigatePhotoViewer(-1);
             editingName = false;
             destinationFolderId = '';
+            destinationSearch = '';
+            destinationMenuOpen = false;
         } else if (!isEditingControl && event.key === 'ArrowRight') {
             if (actionBusy) return;
             event.preventDefault();
             navigatePhotoViewer(1);
             editingName = false;
             destinationFolderId = '';
+            destinationSearch = '';
+            destinationMenuOpen = false;
         }
     }
 
@@ -195,12 +267,16 @@
         navigatePhotoViewer(-1);
         editingName = false;
         destinationFolderId = '';
+        destinationSearch = '';
+        destinationMenuOpen = false;
     }
 
     function showNext() {
         navigatePhotoViewer(1);
         editingName = false;
         destinationFolderId = '';
+        destinationSearch = '';
+        destinationMenuOpen = false;
     }
 
     function cancelRename() {
@@ -230,6 +306,8 @@
     <dialog
         bind:this={dialogElement}
         class="photo-viewer"
+        autofocus
+        tabindex="-1"
         aria-label="Photo viewer"
         oncancel={handleCancel}
     >
@@ -238,28 +316,87 @@
                 {$photoViewer.currentIndex + 1} / {$photoViewer.photos.length}
             </div>
             <div class="viewer-actions">
-                <select
-                    bind:value={destinationFolderId}
-                    aria-label="Move photo to a folder"
-                    disabled={destinationsLoading || destinationsFailed || actionBusy || editingName}
-                    use:tooltip={'Choose a destination folder'}
-                >
-                    <option value="">
-                        {destinationsLoading ? 'Loading folders…' : 'Move to…'}
-                    </option>
-                    {#each $folders as folder (folder.id)}
-                        {#if folder.id !== currentPhoto.folder_id && destinationFolderIds.has(folder.id)}
-                            <option value={String(folder.id)}>{folder.name}</option>
-                        {/if}
-                    {/each}
-                </select>
+                <div class="destination-picker">
+                    <input
+                        class="destination-input"
+                        type="text"
+                        role="combobox"
+                        aria-label="Move photo to a folder"
+                        aria-autocomplete="list"
+                        aria-expanded={destinationMenuOpen}
+                        aria-controls="move-folder-options"
+                        aria-activedescendant={destinationMenuOpen &&
+                        availableDestinations[highlightedDestinationIndex]
+                            ? `move-folder-option-${availableDestinations[highlightedDestinationIndex].id}`
+                            : undefined}
+                        placeholder={destinationsLoading
+                            ? 'Loading folders…'
+                            : destinationsFailed
+                              ? 'Folders unavailable'
+                              : 'Search folders…'}
+                        value={destinationSearch}
+                        disabled={destinationsLoading ||
+                            destinationsFailed ||
+                            !destinationsReady ||
+                            destinationFolderIds.size === 0 ||
+                            actionBusy ||
+                            editingName}
+                        use:tooltip={'Search for a destination folder'}
+                        onfocus={() => (destinationMenuOpen = true)}
+                        oninput={(event) => {
+                            destinationSearch = event.currentTarget.value;
+                            destinationFolderId = '';
+                            highlightedDestinationIndex = -1;
+                            destinationMenuOpen = true;
+                        }}
+                        onkeydown={handleDestinationKeydown}
+                        onblur={() => {
+                            window.setTimeout(() => (destinationMenuOpen = false), 120);
+                        }}
+                    />
+                    {#if destinationMenuOpen &&
+                        !destinationsLoading &&
+                        !destinationsFailed &&
+                        destinationsReady &&
+                        !editingName}
+                        <div
+                            id="move-folder-options"
+                            class="destination-options"
+                            role="listbox"
+                            aria-label="Destination folders"
+                        >
+                            {#each availableDestinations as folder, index (folder.id)}
+                                <button
+                                    id={`move-folder-option-${folder.id}`}
+                                    class:highlighted={index === highlightedDestinationIndex}
+                                    class="destination-option"
+                                    type="button"
+                                    role="option"
+                                    aria-selected={index === highlightedDestinationIndex}
+                                    onmousedown={(event) => event.preventDefault()}
+                                    onclick={() => selectDestination(folder.id)}
+                                >{folder.name}</button>
+                            {:else}
+                                <span class="destination-empty">
+                                    {destinationSearch
+                                        ? 'No matching folders.'
+                                        : 'No other destination folders.'}
+                                </span>
+                            {/each}
+                        </div>
+                    {/if}
+                </div>
                 {#if !destinationsLoading && !destinationsFailed && destinationFolderIds.size === 0}
                     <span class="action-hint">No folders with disk locations are available.</span>
                 {/if}
                 <button
-                    class="button button-secondary"
+                    class="button button-primary"
                     type="button"
-                    disabled={!destinationFolderId || actionBusy || editingName}
+                    disabled={!destinationFolderId ||
+                        actionBusy ||
+                        editingName ||
+                        destinationsLoading ||
+                        destinationsFailed}
                     use:tooltip
                     onclick={moveCurrentPhoto}
                 >Move</button>
@@ -354,11 +491,21 @@
                         if (event.key === 'Enter') {
                             event.preventDefault();
                             void saveRename();
+                        } else if (event.key === 'Escape') {
+                            event.preventDefault();
+                            cancelRename();
                         }
                     }}
                 />
             {:else}
-                <h2>{currentPhoto.file_name}</h2>
+                <button
+                    class="photo-title"
+                    type="button"
+                    disabled={actionBusy}
+                    title="Click to rename"
+                    use:tooltip
+                    onclick={beginRename}
+                >{currentPhoto.file_name}</button>
             {/if}
         </footer>
     </dialog>
@@ -416,14 +563,60 @@
         gap: var(--space-2);
     }
 
-    .viewer-actions select {
-        max-width: min(240px, 30vw);
+    .destination-picker {
+        position: relative;
+        width: min(240px, 30vw);
+    }
+
+    .destination-input {
+        width: 100%;
         padding: var(--space-2-5) var(--space-3);
-        border: 2px solid var(--color-neutral-600);
-        border-radius: var(--radius-md);
+        border: 1px solid var(--color-neutral-600);
         background: var(--color-neutral-900);
         color: var(--color-neutral-0);
         font: inherit;
+        font-size: var(--font-size-sm);
+    }
+
+    .destination-input:focus {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 1px;
+    }
+
+    .destination-options {
+        position: absolute;
+        z-index: 4;
+        top: calc(100% + var(--space-1));
+        right: 0;
+        left: 0;
+        max-height: 240px;
+        overflow-y: auto;
+        border: 1px solid var(--color-neutral-600);
+        background: var(--color-neutral-900);
+        box-shadow: 0 4px 12px rgb(0 0 0 / 35%);
+    }
+
+    .destination-option {
+        display: block;
+        width: 100%;
+        padding: var(--space-2) var(--space-3);
+        background: transparent;
+        color: var(--color-neutral-0);
+        font: inherit;
+        font-size: var(--font-size-sm);
+        text-align: left;
+        cursor: pointer;
+    }
+
+    .destination-option:hover,
+    .destination-option.highlighted {
+        background: var(--color-neutral-700);
+    }
+
+    .destination-empty {
+        display: block;
+        padding: var(--space-2) var(--space-3);
+        color: var(--color-neutral-200);
         font-size: var(--font-size-sm);
     }
 
@@ -508,20 +701,30 @@
         text-align: center;
     }
 
-    .viewer-footer h2 {
+    .viewer-footer .photo-title {
         max-width: 100%;
         margin: 0;
+        padding: var(--space-1) var(--space-2);
+        border: 1px solid transparent;
+        background: transparent;
         color: var(--color-neutral-0);
         font-size: var(--font-size-lg);
         font-weight: var(--font-weight-medium);
         overflow-wrap: anywhere;
+        cursor: text;
+    }
+
+    .viewer-footer .photo-title:hover,
+    .viewer-footer .photo-title:focus-visible {
+        border-color: var(--color-neutral-600);
+        background: var(--color-neutral-900);
+        outline: none;
     }
 
     .viewer-footer input {
         width: min(640px, 80vw);
         padding: var(--space-2-5) var(--space-3);
-        border: 2px solid var(--color-accent);
-        border-radius: var(--radius-md);
+        border: 1px solid var(--color-accent);
         background: var(--color-neutral-900);
         color: var(--color-neutral-0);
         font: inherit;
@@ -545,8 +748,8 @@
             flex-wrap: wrap;
         }
 
-        .viewer-actions select {
-            max-width: 42vw;
+        .destination-picker {
+            width: min(42vw, 240px);
         }
 
         .viewer-actions .button {

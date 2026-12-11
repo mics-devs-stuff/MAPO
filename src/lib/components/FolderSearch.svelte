@@ -4,6 +4,8 @@
     import Icon from './Icon.svelte';
     import { tooltip } from '../actions/tooltip';
 
+    let searchInput: HTMLInputElement | null = null;
+
     function updateName(event: Event) {
         const name = (event.currentTarget as HTMLInputElement).value;
         updateFolderNameFilter(name);
@@ -12,15 +14,42 @@
     function clearName() {
         updateFolderNameFilter('');
     }
+
+    function handleShortcut(event: KeyboardEvent) {
+        if (
+            event.key.toLowerCase() !== 'k' ||
+            !(event.metaKey || event.ctrlKey) ||
+            event.altKey ||
+            document.querySelector('dialog[open]')
+        ) {
+            return;
+        }
+
+        const visibleSearches = Array.from(
+            document.querySelectorAll<HTMLInputElement>('[data-folder-search]')
+        ).filter((input) => input.getClientRects().length > 0);
+        const preferredSearch = visibleSearches[visibleSearches.length - 1];
+        if (preferredSearch !== searchInput) return;
+
+        event.preventDefault();
+        searchInput?.focus();
+    }
 </script>
+
+<svelte:window onkeydown={handleShortcut} />
 
 <div class="folder-search ds-border" role="search" aria-label="Search folders and photos">
     <Icon name={IconName.Binoculars} size="sm" />
     <input
+        bind:this={searchInput}
+        class="folder-search-input"
         type="search"
+        data-folder-search
         value={$folderFilters.name}
         placeholder="Search folders and photos by name"
         aria-label="Search folders and photos by name"
+        title="Focus folder search (Command+K on macOS, Super+K on Linux)"
+        use:tooltip={{ label: 'Focus folder search (Command+K on macOS, Super+K on Linux)', focus: false }}
         oninput={updateName}
     />
     {#if $folderFilters.name}
@@ -44,9 +73,19 @@
         gap: var(--space-2);
         min-width: 0;
         padding: var(--space-1-5) var(--space-2-5);
-        border-radius: var(--radius-md);
         background: var(--color-surface-inset);
         color: var(--color-text-muted);
+
+        .folder-search-input {
+            min-width: 0;
+            flex: 1;
+            padding: var(--space-1-5) var(--space-1-5);
+            outline: 0;
+            background: var(--color-surface);
+            color: var(--color-text);
+            font: inherit;
+            font-size: var(--font-size-sm);
+        }
     }
 
     .folder-search:focus-within {
@@ -81,7 +120,6 @@
         width: var(--icon-size-md);
         height: var(--icon-size-md);
         padding: 0;
-        border-radius: var(--radius-sm);
         background: transparent;
         color: inherit;
         cursor: pointer;

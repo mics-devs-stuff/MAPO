@@ -8,7 +8,7 @@
     export let onScan: ((id: number) => Promise<void>) | undefined = undefined;
 </script>
 
-<div class="folder-tree-section ds-border">
+<div class="folder-tree-section">
     <div class="section-heading">
         <div class="section-title">Folders</div>
         <span class="result-count">
@@ -47,9 +47,8 @@
         flex: 1;
         min-height: 0;
         overflow-y: auto;
-        margin: 0 var(--space-2);
         padding: var(--space-2) var(--space-2) var(--space-4);
-        border-radius: var(--radius-md);
+        border: 1px ridge var(--color-border);
     }
 
     .section-heading {
