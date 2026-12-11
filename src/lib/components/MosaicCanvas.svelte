@@ -263,7 +263,6 @@
         backdrop-filter: blur(8px);
         color: var(--color-text-secondary);
         padding: var(--space-1-5) var(--space-3);
-        border-radius: var(--radius-xs);
         font-size: var(--font-size-sm);
         font-variant-numeric: tabular-nums;
         pointer-events: none;

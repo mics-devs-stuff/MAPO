@@ -1,8 +1,95 @@
 use image::{imageops::FilterType, ImageReader};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 const THUMB_SIZE: u32 = 256;
 const VIEWER_SIZE: u32 = 3840;
+
+static GENERATING_CACHE_FILES: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+
+fn generating_cache_files() -> &'static Mutex<HashMap<PathBuf, usize>> {
+    GENERATING_CACHE_FILES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub struct CacheGenerationGuard(PathBuf);
+
+impl CacheGenerationGuard {
+    pub fn new(path: &Path) -> Self {
+        let path = path.to_path_buf();
+        let mut generating = generating_cache_files()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *generating.entry(path.clone()).or_default() += 1;
+        Self(path)
+    }
+}
+
+impl Drop for CacheGenerationGuard {
+    fn drop(&mut self) {
+        let mut generating = generating_cache_files()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(count) = generating.get_mut(&self.0) {
+            *count -= 1;
+            if *count == 0 {
+                generating.remove(&self.0);
+            }
+        }
+    }
+}
+
+pub fn photo_cache_is_generating(paths: &[PathBuf]) -> bool {
+    let generating = generating_cache_files()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    paths.iter().any(|path| generating.contains_key(path))
+}
+
+pub fn remove_photo_cache_files_if_idle(paths: &[PathBuf]) -> Result<Option<u64>, String> {
+    let generating = generating_cache_files()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if paths.iter().any(|path| generating.contains_key(path)) {
+        return Ok(None);
+    }
+
+    let mut removed_bytes = 0u64;
+    for path in paths {
+        let Some(parent) = path.parent() else {
+            continue;
+        };
+        match std::fs::symlink_metadata(parent) {
+            Ok(metadata) if metadata.file_type().is_dir() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(format!(
+                    "cannot inspect cache directory {}: {error}",
+                    parent.display()
+                ));
+            }
+        }
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.file_type().is_file() => {
+                std::fs::remove_file(path).map_err(|error| {
+                    format!("cannot remove cached image {}: {error}", path.display())
+                })?;
+                removed_bytes = removed_bytes.saturating_add(metadata.len());
+            }
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(format!(
+                    "cannot inspect cached image {}: {error}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    drop(generating);
+    Ok(Some(removed_bytes))
+}
 
 pub fn generate_thumbnail(
     source: &Path,
@@ -11,6 +98,7 @@ pub fn generate_thumbnail(
 ) -> Result<PathBuf, String> {
     std::fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
     let thumb_path = cache_dir.join(format!("{}.jpg", photo_id));
+    let _generation = CacheGenerationGuard::new(&thumb_path);
 
     if is_cache_current(source, &thumb_path) {
         return Ok(thumb_path);
@@ -38,6 +126,7 @@ pub fn generate_viewer_image(
 ) -> Result<PathBuf, String> {
     std::fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
     let image_path = cache_dir.join(format!("{}.jpg", photo_id));
+    let _generation = CacheGenerationGuard::new(&image_path);
 
     if is_cache_current(source, &image_path) {
         return Ok(image_path);
@@ -56,6 +145,7 @@ pub fn generate_viewer_image(
         image
     }
     .to_rgb8();
+
     image.save(&image_path).map_err(|e| e.to_string())?;
 
     Ok(image_path)

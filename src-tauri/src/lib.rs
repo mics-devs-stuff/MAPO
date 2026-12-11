@@ -1,3 +1,4 @@
+pub mod cache;
 pub mod color;
 pub mod commands;
 pub mod db;
@@ -8,13 +9,14 @@ pub mod scanner;
 pub mod thumbnail;
 
 use commands::photos::{
-    add_folder_source, assign_photos_to_folder, assign_photos_to_folder_tree, compute_color_layout,
-    create_folder, delete_folder, delete_folder_from_disk, delete_photo, delete_photo_record,
-    ensure_folder_for_source, extract_colors_for_all, get_folder_sources, get_folders,
+    add_folder_source, assign_photos_to_folder, assign_photos_to_folder_tree,
+    clear_generated_cache, compute_color_layout, create_folder, delete_folder,
+    delete_folder_from_disk, delete_photo, delete_photo_record, ensure_folder_for_source,
+    extract_colors_for_all, get_folder_sources, get_folders, get_generated_cache_reclaimable_bytes,
     get_photo_viewer_image, get_photos_in_folder, get_photos_metadata,
     get_recursive_folder_sources, get_thumbnail, import_external_photos, inspect_dropped_paths,
     move_photo_to_folder, reconcile_library, remove_folder_source, rename_folder, rename_photo,
-    repair_missing_thumbnails, set_folder_badge, update_folder,
+    repair_missing_thumbnails, set_folder_badge, set_viewer_cache_photo_active, update_folder,
 };
 use commands::scan::scan_roots;
 use tauri::Manager;
@@ -27,6 +29,38 @@ pub fn run() {
         .setup(|app| {
             let state = db::init(&app.handle())?;
             app.manage(state);
+            app.manage(cache::CacheState::default());
+
+            let cache_dir = app
+                .path()
+                .app_cache_dir()
+                .unwrap_or_else(|error| {
+                    eprintln!("app cache directory unavailable during cleanup: {error}");
+                    std::env::temp_dir()
+                })
+                .join("thumbnails");
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let db_state = app_handle.state::<db::DbState>();
+                let conn = match db_state.0.lock() {
+                    Ok(conn) => conn,
+                    Err(error) => {
+                        eprintln!("startup cache cleanup could not lock database: {error}");
+                        return;
+                    }
+                };
+                let cache_state = app_handle.state::<cache::CacheState>();
+                let active_photos = match cache_state.active_viewer_photos() {
+                    Ok(photos) => photos,
+                    Err(error) => {
+                        eprintln!("startup cache cleanup could not inspect active images: {error}");
+                        return;
+                    }
+                };
+                if let Err(error) = cache::clean_at_startup(&cache_dir, &conn, &active_photos) {
+                    eprintln!("startup cache cleanup failed: {error}");
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -36,6 +70,9 @@ pub fn run() {
             inspect_dropped_paths,
             get_thumbnail,
             get_photo_viewer_image,
+            set_viewer_cache_photo_active,
+            get_generated_cache_reclaimable_bytes,
+            clear_generated_cache,
             compute_color_layout,
             get_folders,
             create_folder,

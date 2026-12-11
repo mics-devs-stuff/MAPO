@@ -4,7 +4,7 @@
     justify-content: center;
     flex: 0 0 auto;
     width: var(--space-4);
-    color: var(--color-text-muted);
+    color: var(--color-text);
     transition: transform 0.15s;
 }
 
@@ -13,12 +13,12 @@
 }
 
 .folder-icon {
+    color: var(--color-text);
     display: inline-flex;
     flex: 0 0 auto;
 }
 
 .folder-name {
-    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

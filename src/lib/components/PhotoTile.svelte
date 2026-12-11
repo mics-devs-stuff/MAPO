@@ -259,7 +259,6 @@
         position: absolute;
         width: 256px;
         height: 256px;
-        border-radius: var(--radius-xs);
         overflow: hidden;
         cursor: pointer;
         transition: transform 0.1s, box-shadow 0.15s;
@@ -313,7 +312,6 @@
         object-fit: cover;
         user-select: none;
         -webkit-user-drag: none;
-        border-radius: var(--radius-xs);
     }
 
     .skeleton {
@@ -322,7 +320,6 @@
         background: linear-gradient(90deg, var(--color-skeleton) 0%, var(--color-skeleton-highlight) 50%, var(--color-skeleton) 100%);
         background-size: 200% 100%;
         animation: shimmer 1.5s infinite;
-        border-radius: var(--radius-xs);
     }
 
     .photo-name {
@@ -342,7 +339,6 @@
         width: 100%;
         min-width: 0;
         padding: var(--space-1) var(--space-1-5);
-        border-radius: var(--radius-sm);
         background: transparent;
         color: var(--color-text-muted);
         font: inherit;
@@ -358,7 +354,7 @@
     }
 
     .photo-name input {
-        border: 2px solid transparent;
+        border: 1px solid transparent;
     }
 
     .photo-name button {

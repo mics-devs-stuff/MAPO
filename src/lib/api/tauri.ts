@@ -60,6 +60,24 @@ export async function getPhotoViewerImage(photoId: number): Promise<string> {
     });
 }
 
+export async function setViewerCachePhotoActive(
+    photoId: number,
+    active: boolean
+): Promise<void> {
+    return await invokeDesktopArgs<void>('set_viewer_cache_photo_active', {
+        photoId,
+        active,
+    });
+}
+
+export async function getGeneratedCacheReclaimableBytes(): Promise<number> {
+    return await invokeDesktop<number>('get_generated_cache_reclaimable_bytes');
+}
+
+export async function clearGeneratedCache(): Promise<number> {
+    return await invokeDesktop<number>('clear_generated_cache');
+}
+
 export function thumbnailSrc(path: string): string {
     return convertFileSrc(path);
 }

@@ -195,6 +195,7 @@
         height: 100%;
         overflow-y: auto;
         padding: var(--space-6);
+        background: var(--color-success-container);
     }
 
     header {

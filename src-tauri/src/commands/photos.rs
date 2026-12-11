@@ -1,3 +1,4 @@
+use crate::cache::{self, CacheState};
 use crate::db::DbState;
 use crate::models::{DroppedPath, DroppedPathKind, Folder, PhotoMeta, PositionedPhoto};
 use crate::{color, filesystem, layout, scanner, thumbnail};
@@ -78,6 +79,13 @@ pub struct ThumbnailArgs {
 }
 
 #[derive(Deserialize)]
+pub struct ViewerCacheActiveArgs {
+    #[serde(alias = "photo_id", alias = "photoId")]
+    pub photo_id: i64,
+    pub active: bool,
+}
+
+#[derive(Deserialize)]
 pub struct MovePhotoToFolderArgs {
     #[serde(alias = "photo_id", alias = "photoId")]
     pub photo_id: i64,
@@ -134,18 +142,12 @@ fn cache_dir(app: &AppHandle) -> PathBuf {
 
 fn remove_cached_photo_images(app: &AppHandle, photo_id: i64) {
     let cache_dir = cache_dir(app);
-    for path in [
+    let paths = [
         cache_dir.join(format!("{photo_id}.jpg")),
         cache_dir.join("viewer").join(format!("{photo_id}.jpg")),
-    ] {
-        if let Err(error) = std::fs::remove_file(&path) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                eprintln!(
-                    "failed to remove cached photo image {}: {error}",
-                    path.display()
-                );
-            }
-        }
+    ];
+    if let Err(error) = thumbnail::remove_photo_cache_files_if_idle(&paths) {
+        eprintln!("failed to remove cached images for photo {photo_id}: {error}");
     }
 }
 
@@ -231,7 +233,7 @@ pub async fn get_thumbnail(
     state: State<'_, DbState>,
     args: ThumbnailArgs,
 ) -> Result<String, String> {
-    let dir = cache_dir(&app);
+    let cache_root = cache_dir(&app);
     let source = {
         let conn = state.0.lock().map_err(|e| e.to_string())?;
         crate::db::photo_path(&conn, args.photo_id)
@@ -240,8 +242,41 @@ pub async fn get_thumbnail(
             .ok_or_else(|| format!("photo {} was not found", args.photo_id))?
     };
 
+    let app_for_cache = app.clone();
+    let photo_id = args.photo_id;
     let thumb_path = tokio::task::spawn_blocking(move || {
-        thumbnail::generate_thumbnail(&source, &dir, args.photo_id)
+        let dir = cache::prepare_cache_directory(&cache_root, false)?;
+        let path = dir.join(format!("{photo_id}.jpg"));
+        let _generation = thumbnail::CacheGenerationGuard::new(&path);
+        {
+            let db_state = app_for_cache.state::<DbState>();
+            let conn = db_state
+                .0
+                .lock()
+                .map_err(|error| format!("database lock error: {error}"))?;
+            if cache::is_original_photo_path(&conn, &path)? {
+                return Err(format!(
+                    "thumbnail cache path overlaps the photo library: {}",
+                    path.display()
+                ));
+            }
+        }
+        let thumb_path = thumbnail::generate_thumbnail(&source, &dir, photo_id)?;
+        let db_state = app_for_cache.state::<DbState>();
+        let conn = db_state
+            .0
+            .lock()
+            .map_err(|error| format!("database lock error: {error}"))?;
+        let cache_state = app_for_cache.state::<CacheState>();
+        let active_photos = cache_state.active_viewer_photos()?;
+        cache::record_generated_image_access(
+            &conn,
+            &cache_root,
+            photo_id,
+            &thumb_path,
+            &active_photos,
+        )?;
+        Ok::<_, String>(thumb_path)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -255,6 +290,7 @@ pub async fn get_photo_viewer_image(
     state: State<'_, DbState>,
     args: ThumbnailArgs,
 ) -> Result<String, String> {
+    let cache_root = cache_dir(&app);
     let source = {
         let conn = state.0.lock().map_err(|e| e.to_string())?;
         crate::db::photo_path(&conn, args.photo_id)
@@ -262,15 +298,93 @@ pub async fn get_photo_viewer_image(
             .map(PathBuf::from)
             .ok_or_else(|| format!("photo {} was not found", args.photo_id))?
     };
-    let cache_dir = cache_dir(&app).join("viewer");
-
+    let app_for_cache = app.clone();
+    let photo_id = args.photo_id;
     let image_path = tokio::task::spawn_blocking(move || {
-        thumbnail::generate_viewer_image(&source, &cache_dir, args.photo_id)
+        let dir = cache::prepare_cache_directory(&cache_root, true)?;
+        let path = dir.join(format!("{photo_id}.jpg"));
+        let _generation = thumbnail::CacheGenerationGuard::new(&path);
+        {
+            let db_state = app_for_cache.state::<DbState>();
+            let conn = db_state
+                .0
+                .lock()
+                .map_err(|error| format!("database lock error: {error}"))?;
+            if cache::is_original_photo_path(&conn, &path)? {
+                return Err(format!(
+                    "viewer cache path overlaps the photo library: {}",
+                    path.display()
+                ));
+            }
+        }
+        let image_path = thumbnail::generate_viewer_image(&source, &dir, photo_id)?;
+        let db_state = app_for_cache.state::<DbState>();
+        let conn = db_state
+            .0
+            .lock()
+            .map_err(|error| format!("database lock error: {error}"))?;
+        let cache_state = app_for_cache.state::<CacheState>();
+        let active_photos = cache_state.active_viewer_photos()?;
+        cache::record_generated_image_access(
+            &conn,
+            &cache_root,
+            photo_id,
+            &image_path,
+            &active_photos,
+        )?;
+        Ok::<_, String>(image_path)
     })
     .await
     .map_err(|e| e.to_string())??;
 
     Ok(image_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn set_viewer_cache_photo_active(
+    state: State<'_, CacheState>,
+    args: ViewerCacheActiveArgs,
+) -> Result<(), String> {
+    if args.photo_id <= 0 {
+        return Err("photo id must be positive".to_string());
+    }
+    state.set_viewer_photo_active(args.photo_id, args.active)
+}
+
+#[tauri::command]
+pub async fn get_generated_cache_reclaimable_bytes(app: AppHandle) -> Result<u64, String> {
+    let cache_root = cache_dir(&app);
+    let app_for_cache = app.clone();
+    tokio::task::spawn_blocking(move || {
+        let db_state = app_for_cache.state::<DbState>();
+        let conn = db_state
+            .0
+            .lock()
+            .map_err(|error| format!("database lock error: {error}"))?;
+        let cache_state = app_for_cache.state::<CacheState>();
+        let active_photos = cache_state.active_viewer_photos()?;
+        cache::reclaimable_bytes(&cache_root, &conn, &active_photos)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn clear_generated_cache(app: AppHandle) -> Result<u64, String> {
+    let cache_root = cache_dir(&app);
+    let app_for_cache = app.clone();
+    tokio::task::spawn_blocking(move || {
+        let db_state = app_for_cache.state::<DbState>();
+        let conn = db_state
+            .0
+            .lock()
+            .map_err(|error| format!("database lock error: {error}"))?;
+        let cache_state = app_for_cache.state::<CacheState>();
+        let active_photos = cache_state.active_viewer_photos()?;
+        cache::clean_generated_cache(&cache_root, &conn, &active_photos, None)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -922,6 +1036,7 @@ pub async fn repair_missing_thumbnails(
         crate::db::fetch_all_photos(&conn).map_err(|e| e.to_string())?
     };
     let cache_dir = cache_dir(&app);
+    let app_for_cleanup = app.clone();
 
     tokio::task::spawn_blocking(move || {
         std::fs::create_dir_all(&cache_dir)
@@ -942,7 +1057,7 @@ pub async fn repair_missing_thumbnails(
             }
         }
 
-        if failures.is_empty() {
+        let result = if failures.is_empty() {
             Ok(regenerated)
         } else {
             Err(format!(
@@ -950,7 +1065,31 @@ pub async fn repair_missing_thumbnails(
                 failures.len(),
                 failures.join("; ")
             ))
+        };
+
+        let db_state = app_for_cleanup.state::<DbState>();
+        match db_state.0.lock() {
+            Ok(conn) => {
+                let cache_state = app_for_cleanup.state::<CacheState>();
+                match cache_state.active_viewer_photos() {
+                    Ok(active_photos) => {
+                        if let Err(error) =
+                            cache::clean_at_startup(&cache_dir, &conn, &active_photos)
+                        {
+                            eprintln!("thumbnail repair cache cleanup failed: {error}");
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("thumbnail repair could not inspect active images: {error}");
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("thumbnail repair could not lock database for cache cleanup: {error}");
+            }
         }
+
+        result
     })
     .await
     .map_err(|e| format!("thumbnail repair task failed: {e}"))?

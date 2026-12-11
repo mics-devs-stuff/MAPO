@@ -188,7 +188,7 @@
                 <span class="folder-caret" class:expanded={isExpanded}>
                     <Icon name={IconName.ChevronRight} size="sm" />
                 </span>
-                <span class="folder-icon" style="color: {folder.color_hex}">
+                <span class="folder-icon">
                     <Icon
                         name={isExpanded ? IconName.OpenedFolder : IconName.Folder}
                         size="md"
@@ -311,7 +311,6 @@
 
 <style>
     .folder-section {
-        border-radius: var(--radius-xs);
         overflow: hidden;
         background: var(--color-surface);
     }
@@ -331,7 +330,7 @@
     }
 
     .folder-header:hover {
-        background: var(--color-selection);
+        background: var(--color-surface-hover);
         color: var(--color-selection-text);
     }
 
@@ -339,7 +338,8 @@
         min-width: 0;
         flex: 1;
         display: flex;
-        align-items: center;
+        align-items: flex-start;
+        justify-content: flex-start;
         gap: var(--space-2-25);
         padding: 0;
         background: transparent;
@@ -351,7 +351,6 @@
 
     .folder-rename {
         min-width: 0;
-        flex: 1;
         display: flex;
         align-items: center;
         gap: var(--space-2);
@@ -362,7 +361,6 @@
         flex: 1;
         padding: var(--space-2) var(--space-2-5);
         border: 1px solid var(--color-accent);
-        border-radius: var(--radius-md);
         background: var(--color-surface-inset);
         color: var(--color-text);
         font-size: var(--font-size-md);
@@ -393,7 +391,6 @@
     .count {
         min-width: 24px;
         padding: var(--space-0-5) var(--space-1-75);
-        border-radius: var(--radius-full);
         background: var(--color-surface-selected);
         color: var(--color-text-muted);
         font-size: var(--font-size-xs);
@@ -403,7 +400,8 @@
 
     .folder-content {
         padding: var(--space-3-5);
-        border-top: 2px solid var(--color-border-strong);
+        border-top: 1px solid var(--color-border-strong);
+        background: var(--color-surface-);
     }
 
     .photo-grid {

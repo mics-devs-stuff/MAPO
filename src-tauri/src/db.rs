@@ -7,6 +7,15 @@ use tauri::{AppHandle, Manager};
 
 pub struct DbState(pub Mutex<Connection>);
 
+#[derive(Debug, Clone)]
+pub struct CacheEntry {
+    pub photo_id: i64,
+    pub path: String,
+    pub size_bytes: u64,
+    pub last_accessed: i64,
+    pub created_at: i64,
+}
+
 pub fn init(app: &AppHandle) -> Result<DbState> {
     let db_path = get_db_path(app);
 
@@ -28,7 +37,7 @@ pub fn init(app: &AppHandle) -> Result<DbState> {
     Ok(DbState(Mutex::new(conn)))
 }
 
-fn initialize_connection(conn: &Connection) -> Result<()> {
+pub(crate) fn initialize_connection(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         r#"
         PRAGMA foreign_keys = ON;
@@ -55,6 +64,17 @@ fn initialize_connection(conn: &Connection) -> Result<()> {
             folder_id INTEGER REFERENCES folders(id),
             file_size INTEGER NOT NULL DEFAULT 0
         );
+
+        CREATE TABLE IF NOT EXISTS cache_entries (
+            photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+            path TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            last_accessed INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_cache_entries_last_accessed
+            ON cache_entries(last_accessed);
 
         CREATE INDEX IF NOT EXISTS idx_photos_folder ON photos(folder_id);
 
@@ -85,6 +105,88 @@ fn initialize_connection(conn: &Connection) -> Result<()> {
     }
 
     Ok(())
+}
+
+pub fn record_cache_access(
+    conn: &Connection,
+    photo_id: i64,
+    path: &str,
+    size_bytes: u64,
+    accessed_at: i64,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO cache_entries (photo_id, path, size_bytes, last_accessed, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(photo_id) DO UPDATE SET
+             path = excluded.path,
+             size_bytes = excluded.size_bytes,
+             last_accessed = excluded.last_accessed",
+        params![
+            photo_id,
+            path,
+            i64::try_from(size_bytes).unwrap_or(i64::MAX),
+            accessed_at,
+            accessed_at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn reconcile_cache_entry(
+    conn: &Connection,
+    photo_id: i64,
+    path: &str,
+    size_bytes: u64,
+    accessed_at: i64,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO cache_entries (photo_id, path, size_bytes, last_accessed, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(photo_id) DO UPDATE SET
+             path = excluded.path,
+             size_bytes = excluded.size_bytes",
+        params![
+            photo_id,
+            path,
+            i64::try_from(size_bytes).unwrap_or(i64::MAX),
+            accessed_at,
+            accessed_at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn cache_entries(conn: &Connection) -> Result<Vec<CacheEntry>> {
+    let mut stmt = conn.prepare(
+        "SELECT photo_id, path, size_bytes, last_accessed, created_at
+         FROM cache_entries ORDER BY last_accessed ASC, photo_id ASC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(CacheEntry {
+            photo_id: row.get(0)?,
+            path: row.get(1)?,
+            size_bytes: row.get::<_, i64>(2)?.max(0) as u64,
+            last_accessed: row.get(3)?,
+            created_at: row.get(4)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn delete_cache_entry(conn: &Connection, photo_id: i64) -> Result<usize> {
+    conn.execute(
+        "DELETE FROM cache_entries WHERE photo_id = ?",
+        params![photo_id],
+    )
+}
+
+pub fn cache_total_bytes(conn: &Connection) -> Result<u64> {
+    let bytes: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(size_bytes), 0) FROM cache_entries",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(bytes.max(0) as u64)
 }
 
 fn get_db_path(app: &AppHandle) -> PathBuf {
@@ -193,6 +295,24 @@ pub fn photo_path(conn: &Connection, photo_id: i64) -> Result<Option<String>> {
         |row| row.get(0),
     )
     .optional()
+}
+
+pub fn photo_is_registered(conn: &Connection, photo_id: i64) -> Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM photos WHERE id = ?)",
+        params![photo_id],
+        |row| row.get(0),
+    )
+}
+
+pub fn photo_uses_path(conn: &Connection, path: &str) -> Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM photos WHERE current_path = ? OR original_path = ?
+         )",
+        params![path, path],
+        |row| row.get(0),
+    )
 }
 
 pub fn update_photo_path_and_name(
@@ -668,6 +788,40 @@ mod tests {
             )
             .expect("check migrated column");
         assert!(has_parent_folder_id);
+    }
+
+    #[test]
+    fn cache_entry_access_updates_path_size_and_last_accessed() {
+        let conn = connection();
+        let photo_id = insert_test_photo(&conn, "/tmp/photo.jpg");
+
+        record_cache_access(&conn, photo_id, "/cache/viewer/1.jpg", 200, 10)
+            .expect("record first cache access");
+        record_cache_access(&conn, photo_id, "/cache/thumbnails/1.jpg", 300, 20)
+            .expect("record second cache access");
+
+        let entry = cache_entries(&conn)
+            .expect("read cache entries")
+            .pop()
+            .expect("cache entry exists");
+        assert_eq!(entry.photo_id, photo_id);
+        assert_eq!(entry.path, "/cache/thumbnails/1.jpg");
+        assert_eq!(entry.size_bytes, 300);
+        assert_eq!(entry.last_accessed, 20);
+        assert_eq!(entry.created_at, 10);
+        assert_eq!(cache_total_bytes(&conn).expect("sum cache bytes"), 300);
+    }
+
+    #[test]
+    fn deleting_photo_cascades_to_cache_entry() {
+        let conn = connection();
+        let photo_id = insert_test_photo(&conn, "/tmp/photo.jpg");
+        record_cache_access(&conn, photo_id, "/cache/photo.jpg", 200, 10)
+            .expect("record cache entry");
+
+        delete_photo(&conn, photo_id).expect("delete photo");
+
+        assert!(cache_entries(&conn).expect("read cache entries").is_empty());
     }
 
     fn insert_test_photo(conn: &Connection, path: &str) -> i64 {

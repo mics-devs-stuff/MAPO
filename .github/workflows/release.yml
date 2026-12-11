@@ -16,20 +16,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macOS Apple Silicon
           - platform: macos-latest
             target: aarch64-apple-darwin
-            args: --target aarch64-apple-darwin
+            args: "--target aarch64-apple-darwin --bundles dmg"
 
-          # macOS Intel
           - platform: macos-latest
             target: x86_64-apple-darwin
-            args: --target x86_64-apple-darwin
+            args: "--target x86_64-apple-darwin --bundles dmg"
 
-          # Linux x86_64
           - platform: ubuntu-22.04
             target: ""
-            args: ""
+            args: "--bundles appimage,deb"
 
     runs-on: ${{ matrix.platform }}
 
@@ -37,16 +34,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11
-
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: lts/*
-          cache: pnpm
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+          cache: true
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -64,23 +61,49 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
             xdg-utils
 
-      - name: Install frontend dependencies
-        run: npm ci
-
       - name: Build and release
+        id: tauri
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLE_SIGNING_IDENTITY: "-"
         with:
+          tauriScript: pnpm tauri
           tagName: v__VERSION__
           releaseName: "MAPO v__VERSION__"
           releaseBody: "Download the installer for your operating system."
           releaseDraft: true
           prerelease: false
+          uploadWorkflowArtifacts: true
           args: ${{ matrix.args }}
+
+      - name: Verify generated bundles
+        if: always()
+        shell: bash
+        env:
+          ARTIFACT_PATHS: ${{ steps.tauri.outputs.artifactPaths }}
+        run: |
+          echo "=== Tauri action artifact paths ==="
+          if [ -n "$ARTIFACT_PATHS" ]; then
+            echo "$ARTIFACT_PATHS"
+          else
+            echo "No artifactPaths output produced."
+          fi
+
+          echo "=== Generated installer files ==="
+          find . -type f \( \
+            -name '*.dmg' \
+            -o -iname '*.appimage' \
+            -o -name '*.deb' \
+          \) -print
