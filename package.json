@@ -1,7 +1,7 @@
 {
-  "name": "mappo",
-  "version": "0.2.1",
-  "description": "",
+  "name": "MAPO",
+  "version": "0.2.2",
+  "description": "Multiple Aspect Photo Organizer",
   "type": "module",
   "scripts": {
     "dev": "vite",
