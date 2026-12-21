@@ -1,74 +1,69 @@
 # MAPO
 
-MAPO is a desktop photo organizer built with [Tauri 2](https://tauri.app/), [Svelte](https://svelte.dev/), TypeScript, and Rust. It keeps its library metadata and thumbnail cache on the local machine and lets you browse photos by folder or in a color-based mosaic.
+MAPO (Multiple Aspect Photo Organizer) is a desktop photo organizer built with [Tauri 2](https://tauri.app/), [Svelte](https://svelte.dev/), TypeScript, and Rust. It keeps photo metadata and generated thumbnails on your computer, while original photos remain in their source locations unless you explicitly move or delete them.
 
 ## Features
 
-- Import and rescan photo folders, including nested folders.
-- Browse photos in a folder tree or color mosaic.
+- Import and rescan photo folders, including nested directories.
+- Browse photos in a folder hierarchy or a color-based mosaic.
 - Search folders and photos by name.
-- Move, rename, or remove photos and folders; disk-destructive actions ask for confirmation.
+- Organize photos into folders and manage linked filesystem sources.
+- Rename, move, or remove photos and folders, with confirmation for destructive disk operations.
 - View photos at full size and regenerate missing thumbnails.
-- Drag photos between folders and import photos or folders by dropping them into the app.
+- Drag photos between folders or drop photos and folders from your file manager into MAPO.
 
 ## Requirements
 
-- Node.js 18 or newer and npm.
-- Rust 1.85 or newer (the minimum declared in `src-tauri/Cargo.toml`).
-- Tauri platform prerequisites for your operating system:
+- Node.js 20.19 or newer and pnpm.
+- Rust 1.85 or newer.
+- Platform prerequisites from the [Tauri guide](https://tauri.app/start/prerequisites/):
   - macOS: Xcode Command Line Tools.
   - Windows: Microsoft C++ Build Tools and WebView2.
-  - Linux: the Tauri WebKitGTK and build dependencies for your distribution. See the [Tauri prerequisites guide](https://tauri.app/start/prerequisites/).
+  - Linux: WebKitGTK and the build dependencies for your distribution.
 
 ## Get started
 
-Install the JavaScript dependencies:
+Install the JavaScript dependencies from the repository root:
 
 ```sh
-npm ci
+pnpm install --frozen-lockfile
 ```
 
-Run the desktop app in development mode:
+Run the desktop application in development mode:
 
 ```sh
-npm run tauri dev
+pnpm tauri dev
 ```
 
-This starts the Vite development server and the Rust/Tauri application. MAPO's library features require the desktop runtime; running only `npm run dev` in a browser does not provide Tauri commands.
+`pnpm dev` starts only the frontend. MAPO's library features require the Tauri desktop runtime.
 
 ## Build
 
 Build the frontend:
 
 ```sh
-npm run build
+pnpm build
 ```
 
 Build a distributable desktop app:
 
 ```sh
-npm run tauri build
+pnpm tauri build
 ```
 
-Desktop bundles are configured for macOS (`dmg`) and Linux (`appimage`, `deb`) in `src-tauri/tauri.conf.json`. Build output is generated under `dist/` and `src-tauri/target/`.
+The configured bundles are macOS `dmg` and Linux `appimage`/`deb`. Build output is written under `dist/` and `src-tauri/target/`.
 
-## Database and thumbnail diagnostics
+## Database diagnostics
 
-Check the MAPO SQLite database, folder sources, photo paths and metadata, and thumbnail cache:
+Inspect the MAPO SQLite database, linked folders, photo paths and metadata, and thumbnail cache:
 
 ```sh
-npm run db:check
+pnpm db:check
 ```
 
-The check is read-only. It exits with a non-zero status if it finds issues. To inspect a specific database or thumbnail cache:
+This check is read-only and exits with a non-zero status if it finds issues. Use `pnpm db:check -- --help` to see options; a database or thumbnail cache path can be supplied explicitly or through `MAPO_DB_PATH` and `MAPO_THUMBNAIL_CACHE`.
 
-```sh
-npm run db:check -- --db /path/to/mappo.db --thumbnail-cache /path/to/thumbnails
-```
-
-You can also override the default paths with `MAPO_DB_PATH` and `MAPO_THUMBNAIL_CACHE`. Run `npm run db:check -- --help` for usage.
-
-## Project structure
+## Project layout
 
 ```text
 src/
@@ -76,21 +71,21 @@ src/
   lib/components/      Svelte UI components
   lib/stores/          Application, folder, library, and notification state
   lib/styles/          Design system, icons, and tooltips
-  app.svelte           Application composition
 src-tauri/
   src/                 Tauri commands, SQLite, scanning, and image processing
   tests/               Rust integration tests
   tauri.conf.json      Desktop window, build, and bundle configuration
+docs/                  Implementation reference and development history
 ```
 
-The frontend calls Rust through typed functions in `src/lib/api/tauri.ts`. Tauri command handlers are registered in `src-tauri/src/lib.rs`; database access and image processing live in the Rust backend.
+The frontend calls Rust through `src/lib/api/tauri.ts`; command handlers are registered in `src-tauri/src/lib.rs`. Database and filesystem behavior is described in the [implementation reference](./docs/IMPLEMENTATION_SUMMARY.md).
 
 ## Checks
 
 ```sh
-npm run build
-npx tsc --noEmit
+pnpm build
 cargo test --manifest-path src-tauri/Cargo.toml
+pnpm db:check
 ```
 
-The database diagnostic command is documented above. There is currently no separate JavaScript test script configured in `package.json`.
+There is currently no separate JavaScript test script configured in `package.json`.
