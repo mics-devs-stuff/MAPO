@@ -4,6 +4,11 @@
     import Icon from './Icon.svelte';
     import { tooltip } from '../actions/tooltip';
 
+    const searchShortcut =
+        typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform)
+            ? 'Command+K'
+            : 'Ctrl+K';
+    const searchTooltip = `Focus folder search (${searchShortcut})`;
     let searchInput: HTMLInputElement | null = null;
 
     function updateName(event: Event) {
@@ -48,8 +53,8 @@
         value={$folderFilters.name}
         placeholder="Search folders and photos by name"
         aria-label="Search folders and photos by name"
-        title="Focus folder search (Command+K on macOS, Super+K on Linux)"
-        use:tooltip={{ label: 'Focus folder search (Command+K on macOS, Super+K on Linux)', focus: false }}
+        title={searchTooltip}
+        use:tooltip={{ label: searchTooltip, focus: false }}
         oninput={updateName}
     />
     {#if $folderFilters.name}

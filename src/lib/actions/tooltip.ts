@@ -89,3 +89,10 @@ export function tooltip(node: HTMLElement, value?: string | TooltipOptions) {
         },
     };
 }
+
+export function tooltipAttachment(value?: string | TooltipOptions) {
+    return (node: HTMLElement) => {
+        const action = tooltip(node, value);
+        return () => action.destroy();
+    };
+}

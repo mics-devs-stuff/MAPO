@@ -195,6 +195,7 @@
                 selected={selectedSet.has(photo.id)}
                 onSelect={selectPhoto}
                 onOpen={openPhoto}
+                draggable={true}
             />
         {/each}
     </div>

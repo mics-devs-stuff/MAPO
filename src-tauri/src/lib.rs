@@ -6,6 +6,7 @@ pub mod filesystem;
 pub mod layout;
 pub mod models;
 pub mod scanner;
+pub mod settings;
 pub mod thumbnail;
 
 use commands::photos::{
@@ -19,6 +20,7 @@ use commands::photos::{
     repair_missing_thumbnails, set_folder_badge, set_viewer_cache_photo_active, update_folder,
 };
 use commands::scan::scan_roots;
+use settings::{get_app_settings, save_app_settings};
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -96,6 +98,8 @@ pub fn run() {
             assign_photos_to_folder,
             assign_photos_to_folder_tree,
             repair_missing_thumbnails,
+            get_app_settings,
+            save_app_settings,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|err| {

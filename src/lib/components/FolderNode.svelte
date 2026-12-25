@@ -3,7 +3,7 @@
     import { expandedFolders, toggleFolder } from '../stores/folders';
     import { activeFolderId, onSelectFolder } from '../stores/folderView';
     import { movePhoto } from '../stores/library';
-    import { photoDropTargetFolderId } from '../stores/app';
+    import { photoDropTarget } from '../stores/app';
     import { IconName } from '../types/icons';
     import '../styles/folder-tree.css';
     import Icon from './Icon.svelte';
@@ -70,20 +70,20 @@
 
     function handleDragOver(event: DragEvent) {
         event.preventDefault();
-        photoDropTargetFolderId.set(folder.id);
+        photoDropTarget.set({ folderId: folder.id, surface: 'sidebar' });
         if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
     }
 
     function handleDragLeave(event: DragEvent) {
         const nextTarget = event.relatedTarget as Node | null;
         if (!nextTarget || !(event.currentTarget as HTMLElement).contains(nextTarget)) {
-            photoDropTargetFolderId.set(null);
+            photoDropTarget.set(null);
         }
     }
 
     async function handleDrop(event: DragEvent) {
         event.preventDefault();
-        photoDropTargetFolderId.set(null);
+        photoDropTarget.set(null);
         const rawId = event.dataTransfer?.getData('application/x-mappo-photo-id');
         const photoId = Number(rawId);
         if (!Number.isInteger(photoId) || photoId <= 0) return;
@@ -100,7 +100,10 @@
     <div
         class="folder-row folder-interactive ds-border"
         class:active={$activeFolderId === folder.id}
-        class:drop-target={$photoDropTargetFolderId === folder.id}
+        class:drop-target={
+            $photoDropTarget?.folderId === folder.id &&
+            $photoDropTarget.surface === 'sidebar'
+        }
         data-folder-id={folder.id}
         role="group"
         on:pointerup={handleRowPointerUp}

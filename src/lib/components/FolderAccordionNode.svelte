@@ -2,7 +2,7 @@
     import { tick } from 'svelte';
     import type { Folder, PhotoMeta } from '../types';
     import { activeFolderId } from '../stores/folderView';
-    import { photoDropTargetFolderId } from '../stores/app';
+    import { photoDropTarget } from '../stores/app';
     import { IconName } from '../types/icons';
     import '../styles/folder-tree.css';
     import Icon from './Icon.svelte';
@@ -18,6 +18,7 @@
     export let searchPhotosByFolder: Map<number, PhotoMeta[]>;
     export let isSearching: boolean;
     export let photosByFolder: Map<number, PhotoMeta[]>;
+    export let photoCountsByFolder: Map<number, number>;
     export let loading: Set<number>;
     export let failedFolders: Set<number>;
     export let onToggle: (folderId: number) => void;
@@ -45,14 +46,7 @@
     function handleDragOver(event: DragEvent) {
         event.preventDefault();
         event.stopPropagation();
-        const section = event.currentTarget as HTMLElement;
-        const bounds = section.getBoundingClientRect();
-        const inside =
-            event.clientX >= bounds.left &&
-            event.clientX < bounds.right &&
-            event.clientY >= bounds.top &&
-            event.clientY < bounds.bottom;
-        photoDropTargetFolderId.set(inside ? folder.id : null);
+        photoDropTarget.set({ folderId: folder.id, surface: 'accordion' });
         if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
     }
 
@@ -60,14 +54,14 @@
         event.stopPropagation();
         const nextTarget = event.relatedTarget as Node | null;
         if (!nextTarget || !(event.currentTarget as HTMLElement).contains(nextTarget)) {
-            photoDropTargetFolderId.set(null);
+            photoDropTarget.set(null);
         }
     }
 
     async function handleDrop(event: DragEvent) {
         event.preventDefault();
         event.stopPropagation();
-        photoDropTargetFolderId.set(null);
+        photoDropTarget.set(null);
         const photoId = Number(
             event.dataTransfer?.getData('application/x-mappo-photo-id')
         );
@@ -132,6 +126,10 @@
 <section
     class="folder-section ds-border"
     data-folder-id={folder.id}
+    class:drop-target={
+        $photoDropTarget?.folderId === folder.id &&
+        $photoDropTarget.surface === 'accordion'
+    }
     style="--depth: {depth};"
     aria-label={`Contents of folder ${folder.name}`}
     ondragover={handleDragOver}
@@ -140,8 +138,8 @@
 >
     <div
         class="folder-header folder-interactive"
+        data-folder-id={folder.id}
         class:active={$activeFolderId === folder.id}
-        class:drop-target={$photoDropTargetFolderId === folder.id}
         role="group"
         aria-label={`Folder ${folder.name}`}
         onpointerup={handleHeaderPointerUp}
@@ -195,7 +193,11 @@
                     />
                 </span>
                 <span class="folder-name">{folder.name}</span>
-                <span class="count">{isSearching ? visiblePhotos.length : folderPhotos.length}</span>
+                <span class="count">
+                    {isSearching
+                        ? visiblePhotos.length
+                        : photoCountsByFolder.get(folder.id) ?? 0}
+                </span>
             </div>
             <div class="folder-actions">
                 <button
@@ -292,6 +294,7 @@
                             {searchPhotosByFolder}
                             {isSearching}
                             {photosByFolder}
+                            {photoCountsByFolder}
                             {loading}
                             {failedFolders}
                             {onToggle}
@@ -311,8 +314,18 @@
 
 <style>
     .folder-section {
+        position: relative;
         overflow: hidden;
         background: var(--color-surface);
+    }
+
+    .folder-section.drop-target {
+        border-color: var(--color-accent);
+        box-shadow: inset 0 0 0 2px var(--color-accent);
+    }
+
+    .folder-section.drop-target > .folder-header {
+        background: var(--color-brand-container);
     }
 
     .folder-header {
@@ -321,7 +334,7 @@
         align-items: center;
         gap: var(--space-2-25);
         padding: var(--space-3) var(--space-3-5) var(--space-3) calc(var(--space-3-5) + var(--depth) * var(--space-3));
-        background: var(--color-surface-soft);
+        background: var(--color-surface-raised);
         color: var(--color-text-secondary);
         font-size: var(--font-size-md);
         line-height: var(--line-height-tight);

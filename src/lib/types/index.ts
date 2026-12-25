@@ -40,6 +40,28 @@ export interface ScanProgress {
 
 export type ViewMode = 'folders' | 'color';
 
+export type ThemeMode = 'light' | 'dark';
+
+export interface SourcePalette {
+    brand: string;
+    white: string;
+    neutral_light: string;
+    neutral: string;
+    black: string;
+    success: string;
+    error: string;
+    danger: string;
+    warning: string;
+}
+
+export interface AppSettings {
+    version: number;
+    theme: ThemeMode;
+    font_scale: number;
+    font_family: 'geist' | 'sans' | 'serif' | 'monospace';
+    palette: Record<ThemeMode, SourcePalette>;
+}
+
 export interface ScanResult {
     total_files: number;
     new_photos: number;

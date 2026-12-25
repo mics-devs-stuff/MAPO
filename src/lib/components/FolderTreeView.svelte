@@ -2,7 +2,7 @@
     import { untrack } from 'svelte';
     import { ask, confirm } from '@tauri-apps/plugin-dialog';
     import { getPhotosInFolder } from '../api/tauri';
-    import { libraryVersion } from '../stores/app';
+    import { libraryVersion, photos } from '../stores/app';
     import {
         expandedFolders,
         folderFilterResults,
@@ -27,6 +27,15 @@
     let loading = $state<Set<number>>(new Set());
     let failedFolders = $state<Set<number>>(new Set());
     let requestSequence = new Map<number, number>();
+    let photoCountsByFolder = $derived.by(() => {
+        const counts = new Map<number, number>();
+        for (const photo of $photos) {
+            if (photo.folder_id !== null) {
+                counts.set(photo.folder_id, (counts.get(photo.folder_id) ?? 0) + 1);
+            }
+        }
+        return counts;
+    });
 
     $effect(() => {
         const ids = Array.from($expandedFolders);
@@ -164,6 +173,7 @@
                 searchPhotosByFolder={$folderFilterResults.matchingPhotosByFolder}
                 isSearching={$folderFilterResults.hasQuery}
                 {photosByFolder}
+                {photoCountsByFolder}
                 {loading}
                 {failedFolders}
                 onToggle={handleToggle}
@@ -195,7 +205,7 @@
         height: 100%;
         overflow-y: auto;
         padding: var(--space-6);
-        background: var(--color-success-container);
+        background: var(--color-brand-container);
     }
 
     header {

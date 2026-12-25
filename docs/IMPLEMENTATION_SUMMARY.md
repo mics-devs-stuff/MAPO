@@ -39,6 +39,14 @@ Folder-source operations include:
 
 The TypeScript API wrappers use camelCase arguments; Rust accepts the IPC contract at the command boundary. Rust errors are returned through Tauri rather than converted to success-shaped defaults.
 
+## Appearance settings and source palettes
+
+Appearance preferences are persisted as versioned JSON in Tauri's app-config directory through `get_app_settings` and `save_app_settings` in `src-tauri/src/settings.rs`. Version 2 stores typography, the active light/dark mode, and a compact source palette for each mode.
+
+Each source palette contains `brand`, `white`, `neutral_light`, `neutral`, `black`, `success`, `error`, `danger`, and `warning`. Semantic design tokens (surfaces, text, borders, selection, accents, and status backgrounds/foregrounds) are derived centrally from these sources in `src/lib/styles/design-system.css`; they are not persisted as independent overrides. The appearance dialog uses the same CSS derivations for its selected light/dark palette preview and contrast feedback.
+
+The contrast report provides WCAG AA ratios as advisory feedback only. It never rejects a palette or changes a user's chosen colors. Legacy version 1 semantic overrides are migrated best-effort: the closest corresponding source values (such as accent to brand and danger to danger) are retained, while derived role overrides are replaced by the new palette derivation.
+
 ## Filesystem and cache behavior
 
 - External photo imports copy files into the selected folder source; they do not remove the originals.

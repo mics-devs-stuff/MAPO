@@ -9,7 +9,11 @@ export const selectedPhotoIds = writable<Set<number>>(new Set());
 export const libraryVersion = writable<number>(0);
 export const internalPhotoDrag = writable<boolean>(false);
 export const internalDraggedPhotoId = writable<number | null>(null);
-export const photoDropTargetFolderId = writable<number | null>(null);
+export type PhotoDropTarget = {
+    folderId: number;
+    surface: 'sidebar' | 'accordion';
+};
+export const photoDropTarget = writable<PhotoDropTarget | null>(null);
 
 export const stats = derived(photos, ($photos) => ({
     total: $photos.length,

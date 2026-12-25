@@ -1,16 +1,42 @@
 <script lang="ts">
-    import './lib/styles/design-system.css';
+    import { onMount } from 'svelte';
+    import { getAppSettings, isDesktopRuntime } from './lib/api/tauri';
     import Sidebar from './lib/components/Sidebar.svelte';
     import MainView from './lib/components/MainView.svelte';
+    import SettingsDialog from './lib/components/SettingsDialog.svelte';
     import PhotoViewerModal from './lib/components/PhotoViewerModal.svelte';
     import ToastHost from './lib/components/ToastHost.svelte';
+    import { loadAppSettings, settingsOpen } from './lib/stores/theme';
+    import { notifyError } from './lib/stores/notifications';
+    import './lib/styles/design-system.css';
     import './lib/styles/tooltip.css';
+
+    onMount(async () => {
+        if (isDesktopRuntime()) {
+            try {
+                loadAppSettings(await getAppSettings());
+            } catch (error) {
+                notifyError(error);
+            }
+        }
+    });
+
+    function handleShortcut(event: KeyboardEvent): void {
+        if ((event.metaKey || event.ctrlKey) && event.key === ',') {
+            event.preventDefault();
+            settingsOpen.set(true);
+        }
+    }
 </script>
 
+<svelte:window onkeydown={handleShortcut} />
 <main>
     <Sidebar />
     <MainView />
 </main>
+{#if $settingsOpen}
+    <SettingsDialog />
+{/if}
 <PhotoViewerModal />
 <ToastHost />
 

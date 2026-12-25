@@ -6,7 +6,8 @@
         isScanning,
         internalDraggedPhotoId,
         internalPhotoDrag,
-        photoDropTargetFolderId,
+        photoDropTarget,
+        type PhotoDropTarget,
     } from '../stores/app';
     import { expandedFolders } from '../stores/folders';
     import { activeFolderId } from '../stores/folderView';
@@ -35,22 +36,36 @@
     import { confirm } from '@tauri-apps/plugin-dialog';
     import type { ScanProgress } from '../types';
     import FolderTreePanel from './FolderTreePanel.svelte';
-    import { theme } from '../stores/theme';
+    import { setTheme, settingsOpen, theme } from '../stores/theme';
     import Icon from './Icon.svelte';
     import { IconName } from '../types/icons';
     import { notify, notifyError } from '../stores/notifications';
-    import { tooltip } from '../actions/tooltip';
+    import { tooltipAttachment } from '../actions/tooltip';
 
     const desktopRuntime = isDesktopRuntime();
     let unlistenProgress: UnlistenFn | null = null;
     let unlistenDrop: UnlistenFn | null = null;
-    let isDragOver = false;
-    let reclaimableCacheBytes: number | null = null;
-    let clearingCache = false;
+    let isDragOver = $state(false);
+    let reclaimableCacheBytes = $state<number | null>(null);
+    let clearingCache = $state(false);
     let cacheSizeRefreshTimer: number | undefined;
+    const staticTooltip = tooltipAttachment();
+    let themeTooltip = $derived(
+        tooltipAttachment($theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode')
+    );
+    let importTooltip = $derived(
+        tooltipAttachment($isScanning ? 'Scanning folders' : 'Import folder')
+    );
+    let cacheTooltip = $derived(
+        tooltipAttachment(
+            reclaimableCacheBytes === null
+                ? 'Clear generated cache; checking reclaimable space'
+                : `Clear generated cache; ${formatCacheSize(reclaimableCacheBytes)} can be reclaimed`
+        )
+    );
 
     function toggleTheme() {
-        theme.update((current) => (current === 'light' ? 'dark' : 'light'));
+        void setTheme($theme === 'light' ? 'dark' : 'light').catch(notifyError);
     }
 
     onMount(async () => {
@@ -73,28 +88,28 @@
                     isDragOver = false;
                     if (event.payload.type === 'enter' || event.payload.type === 'over') {
                         const { x, y } = event.payload.position;
-                        photoDropTargetFolderId.set(folderIdAtPosition(x, y));
+                        photoDropTarget.set(folderIdAtPosition(x, y));
                     } else if (event.payload.type === 'drop') {
                         const photoId = get(internalDraggedPhotoId);
                         const { x, y } = event.payload.position;
-                        photoDropTargetFolderId.set(null);
+                        photoDropTarget.set(null);
                         if (photoId !== null) void handleInternalNativeDrop(photoId, x, y);
                     } else {
-                        photoDropTargetFolderId.set(null);
+                        photoDropTarget.set(null);
                     }
                     return;
                 }
                 if (event.payload.type === 'enter' || event.payload.type === 'over') {
                     isDragOver = true;
                     const { x, y } = event.payload.position;
-                    photoDropTargetFolderId.set(folderIdAtPosition(x, y));
+                    photoDropTarget.set(folderIdAtPosition(x, y));
                 } else if (event.payload.type === 'leave') {
                     isDragOver = false;
-                    photoDropTargetFolderId.set(null);
+                    photoDropTarget.set(null);
                 } else if (event.payload.type === 'drop') {
                     isDragOver = false;
                     const { x, y } = event.payload.position;
-                    photoDropTargetFolderId.set(null);
+                    photoDropTarget.set(null);
                     void handleNativeDrop(event.payload.paths, x, y);
                 }
             });
@@ -142,13 +157,16 @@
         }
     }
 
-    function folderIdAtPosition(physicalX: number, physicalY: number): number | null {
+    function folderIdAtPosition(
+        physicalX: number,
+        physicalY: number
+    ): PhotoDropTarget | null {
         const scale = window.devicePixelRatio || 1;
         const x = physicalX / scale;
         const y = physicalY / scale;
         const element = document.elementFromPoint(x, y);
         const folderElement = element?.closest<HTMLElement>(
-            '.folder-tree-view .folder-section[data-folder-id]'
+            '.folder-row[data-folder-id], .folder-section[data-folder-id]'
         );
         if (!folderElement) return null;
 
@@ -157,13 +175,19 @@
             return null;
         }
 
-        const folderId = Number(folderElement?.dataset.folderId);
-        return Number.isInteger(folderId) && folderId > 0 ? folderId : null;
+        const folderId = Number(folderElement.dataset.folderId);
+        if (!Number.isInteger(folderId) || folderId <= 0) return null;
+        return {
+            folderId,
+            surface: folderElement.classList.contains('folder-row')
+                ? 'sidebar' as const
+                : 'accordion' as const,
+        };
     }
 
     async function handleNativeDrop(paths: string[], x: number, y: number) {
         if ($isScanning || paths.length === 0) return;
-        const targetFolderId = folderIdAtPosition(x, y);
+        const target = folderIdAtPosition(x, y);
 
         try {
             const dropped = await inspectDroppedPaths(paths);
@@ -179,12 +203,12 @@
 
             if (directories.length > 0) await handleImportPaths(directories);
             if (photoPaths.length > 0) {
-                if (targetFolderId === null) {
+                if (!target) {
                     throw new Error(
                         'Drop photos over a folder or select a destination folder first.'
                     );
                 }
-                await handleExternalPhotoImport(targetFolderId, photoPaths);
+                await handleExternalPhotoImport(target.folderId, photoPaths);
             }
             if (unsupportedCount > 0) {
                 notify(
@@ -198,15 +222,15 @@
     }
 
     async function handleInternalNativeDrop(photoId: number, x: number, y: number) {
-        const targetFolderId = folderIdAtPosition(x, y);
-        if (targetFolderId === null) {
+        const target = folderIdAtPosition(x, y);
+        if (!target) {
             notifyError(new Error('Drop the photo over a destination folder.'));
             return;
         }
         try {
-            await movePhoto(photoId, targetFolderId);
-            expandedFolders.update((ids) => new Set(ids).add(targetFolderId));
-            activeFolderId.set(targetFolderId);
+            await movePhoto(photoId, target.folderId);
+            expandedFolders.update((ids) => new Set(ids).add(target.folderId));
+            activeFolderId.set(target.folderId);
         } catch (error) {
             notifyError(error);
         }
@@ -332,8 +356,8 @@
                 aria-label={$theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
                 aria-pressed={$theme === 'dark'}
                 title={$theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-                use:tooltip={$theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-                on:click={toggleTheme}
+                onclick={toggleTheme}
+                {@attach themeTooltip}
             >
                 <Icon name={$theme === 'light' ? IconName.Sun : IconName.Moon} size="sm" />
                 <span class="theme-label">{$theme === 'light' ? 'Light' : 'Dark'}</span>
@@ -348,10 +372,10 @@
     <div class="actions">
         <button
             class="button button-primary"
-            on:click={handleAddFolders}
+            onclick={handleAddFolders}
             disabled={$isScanning || !desktopRuntime}
             aria-label={$isScanning ? 'Scanning folders' : 'Import folder'}
-            use:tooltip={$isScanning ? 'Scanning folders' : 'Import folder'}
+            {@attach importTooltip}
         >
             <Icon name={IconName.Plus} size="sm" />
             {$isScanning ? 'Scanning...' : 'Import folder'}
@@ -359,35 +383,44 @@
         <div class="action-buttons">
             <button
                 class="button-icon"
-                on:click={handleRefreshFolders}
+                onclick={handleRefreshFolders}
                 disabled={$isScanning || !desktopRuntime}
                 title="Refresh folder list"
                 aria-label="Refresh folder list"
-                use:tooltip
+                {@attach staticTooltip}
             >
                 <Icon name={IconName.Refresh} size="sm" />
             </button>
             <button
                 class="button-icon"
-                on:click={handleRegenerateThumbnails}
+                onclick={handleRegenerateThumbnails}
                 disabled={$isScanning || !desktopRuntime}
                 title="Regenerate missing thumbnails"
                 aria-label="Check missing thumbnails"
-                use:tooltip
+                {@attach staticTooltip}
             >
                 <Icon name={IconName.About} size="sm" />
             </button>
             <button
                 class="button-icon"
-                on:click={handleClearGeneratedCache}
+                onclick={handleClearGeneratedCache}
                 disabled={!desktopRuntime || clearingCache}
                 title="Clear generated cache"
                 aria-label="Clear generated cache"
-                use:tooltip={reclaimableCacheBytes === null
-                    ? 'Clear generated cache; checking reclaimable space'
-                    : `Clear generated cache; ${formatCacheSize(reclaimableCacheBytes)} can be reclaimed`}
+                {@attach cacheTooltip}
             >
                 <Icon name={IconName.Box} size="sm" />
+            </button>
+            <button
+                class="button-icon"
+                onclick={() => settingsOpen.set(true)}
+                title={navigator.userAgent.toLowerCase().includes('mac')
+                    ? 'Appearance settings (Cmd+,)'
+                    : 'Appearance settings (Ctrl+,)'}
+                aria-label="Open appearance settings"
+                {@attach staticTooltip}
+            >
+                <Icon name={IconName.Settings} size="sm" />
             </button>
         </div>
     </div>
@@ -416,23 +449,21 @@
     {/if}
     <div class="mode-switcher">
         <button
-            class="button mode-btn"
-            class:active={$viewMode === 'folders'}
+            class={{ button: true, 'mode-btn': true, active: $viewMode === 'folders' }}
             aria-label="Folder view"
             aria-pressed={$viewMode === 'folders'}
-            use:tooltip
-            on:click={() => viewMode.set('folders')}
+            onclick={() => viewMode.set('folders')}
+            {@attach staticTooltip}
         >
             <Icon name={IconName.Folder} size="sm" />
         </button>
         <button
-            class="button mode-btn"
-            class:active={$viewMode === 'color'}
+            class={{ button: true, 'mode-btn': true, active: $viewMode === 'color' }}
             aria-label="Color view"
             aria-pressed={$viewMode === 'color'}
-            use:tooltip
             disabled={true}
-            on:click={() => viewMode.set('color')}
+            onclick={() => viewMode.set('color')}
+            {@attach staticTooltip}
         >
             <Icon name={IconName.Picture} size="sm" />
         </button>

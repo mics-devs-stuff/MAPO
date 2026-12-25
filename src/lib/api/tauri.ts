@@ -5,6 +5,7 @@ import type {
     PhotoMeta,
     PositionedPhoto,
     ScanResult,
+    AppSettings,
 } from '../types';
 import { open } from '@tauri-apps/plugin-dialog';
 
@@ -271,4 +272,12 @@ export async function assignPhotosToFolderTree(folderId: number): Promise<number
 
 export async function repairMissingThumbnails(): Promise<number> {
     return await invokeDesktop<number>('repair_missing_thumbnails');
+}
+
+export async function getAppSettings(): Promise<AppSettings> {
+    return await invokeDesktop<AppSettings>('get_app_settings');
+}
+
+export async function saveAppSettings(settings: AppSettings): Promise<void> {
+    return await invokeDesktop<void>('save_app_settings', { settings });
 }

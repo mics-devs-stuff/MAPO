@@ -4,7 +4,7 @@
     import {
         internalDraggedPhotoId,
         internalPhotoDrag,
-        photoDropTargetFolderId,
+        photoDropTarget,
     } from '../stores/app';
     import type { PhotoMeta } from '../types';
     import { IconName } from '../types/icons';
@@ -112,7 +112,7 @@
         window.setTimeout(() => {
             internalPhotoDrag.set(false);
             internalDraggedPhotoId.set(null);
-            photoDropTargetFolderId.set(null);
+            photoDropTarget.set(null);
         }, 150);
     }
 
