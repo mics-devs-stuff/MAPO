@@ -7,6 +7,7 @@
         internalDraggedPhotoId,
         internalPhotoDrag,
         photoDropTarget,
+        selectedPhotoIds,
         type PhotoDropTarget,
     } from '../stores/app';
     import { expandedFolders } from '../stores/folders';
@@ -22,7 +23,7 @@
     import {
         importExternalPhotoPaths,
         importFolderPaths,
-        movePhoto,
+        movePhotos,
         refreshLibrary,
         regenerateMissingThumbnails,
         removeFolder,
@@ -33,6 +34,7 @@
     import { get } from 'svelte/store';
     import { listen, type UnlistenFn } from '@tauri-apps/api/event';
     import { getCurrentWebview } from '@tauri-apps/api/webview';
+    import { getCurrentWindow } from '@tauri-apps/api/window';
     import { confirm } from '@tauri-apps/plugin-dialog';
     import type { ScanProgress } from '../types';
     import FolderTreePanel from './FolderTreePanel.svelte';
@@ -45,6 +47,11 @@
     const desktopRuntime = isDesktopRuntime();
     let unlistenProgress: UnlistenFn | null = null;
     let unlistenDrop: UnlistenFn | null = null;
+    let unlistenScale: UnlistenFn | null = null;
+    const webviewReportsLogicalDragPositions = navigator.userAgent.includes('Mac OS X');
+    let nativeScaleFactor = webviewReportsLogicalDragPositions
+        ? 1
+        : window.devicePixelRatio || 1;
     let isDragOver = $state(false);
     let reclaimableCacheBytes = $state<number | null>(null);
     let clearingCache = $state(false);
@@ -82,6 +89,15 @@
         try {
             unlistenProgress = await listen<ScanProgress>('scan:progress', (event) => {
                 scanProgress.set(event.payload);
+            });
+            const currentWindow = getCurrentWindow();
+            nativeScaleFactor = webviewReportsLogicalDragPositions
+                ? 1
+                : await currentWindow.scaleFactor();
+            unlistenScale = await currentWindow.onScaleChanged(({ payload }) => {
+                nativeScaleFactor = webviewReportsLogicalDragPositions
+                    ? 1
+                    : payload.scaleFactor;
             });
             unlistenDrop = await getCurrentWebview().onDragDropEvent((event) => {
                 if (get(internalPhotoDrag)) {
@@ -129,6 +145,7 @@
     onDestroy(() => {
         unlistenProgress?.();
         unlistenDrop?.();
+        unlistenScale?.();
         if (cacheSizeRefreshTimer !== undefined) {
             window.clearInterval(cacheSizeRefreshTimer);
         }
@@ -158,12 +175,12 @@
     }
 
     function folderIdAtPosition(
-        physicalX: number,
-        physicalY: number
+        nativeX: number,
+        nativeY: number
     ): PhotoDropTarget | null {
-        const scale = window.devicePixelRatio || 1;
-        const x = physicalX / scale;
-        const y = physicalY / scale;
+        // WKWebView reports native drag positions in points; other platforms use physical pixels.
+        const x = nativeX / nativeScaleFactor;
+        const y = nativeY / nativeScaleFactor;
         const element = document.elementFromPoint(x, y);
         const folderElement = element?.closest<HTMLElement>(
             '.folder-row[data-folder-id], .folder-section[data-folder-id]'
@@ -228,7 +245,10 @@
             return;
         }
         try {
-            await movePhoto(photoId, target.folderId);
+            const photoIds = get(selectedPhotoIds).has(photoId)
+                ? Array.from(get(selectedPhotoIds))
+                : [photoId];
+            await movePhotos(photoIds, target.folderId);
             expandedFolders.update((ids) => new Set(ids).add(target.folderId));
             activeFolderId.set(target.folderId);
         } catch (error) {

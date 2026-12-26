@@ -2,7 +2,7 @@
     import { untrack } from 'svelte';
     import { ask, confirm } from '@tauri-apps/plugin-dialog';
     import { getPhotosInFolder } from '../api/tauri';
-    import { libraryVersion, photos } from '../stores/app';
+    import { libraryVersion, photos, selectedPhotoIds } from '../stores/app';
     import {
         expandedFolders,
         folderFilterResults,
@@ -12,9 +12,9 @@
     import { onSelectFolder } from '../stores/folderView';
     import { openPhotoViewer } from '../stores/photoViewer';
     import {
-        movePhoto,
+        movePhotos,
         removeFolder,
-        removePhoto,
+        removePhotos,
         renameFolderItem,
         renamePhotoItem,
     } from '../stores/library';
@@ -79,9 +79,11 @@
         onSelectFolder(folderId);
     }
 
-    async function handleMove(photoId: number, targetFolderId: number) {
+    async function handleMove(photoIds: number[], targetFolderId: number) {
         try {
-            await movePhoto(photoId, targetFolderId);
+            const target = $folders.find((folder) => folder.id === targetFolderId);
+            if (!target) throw new Error('The destination folder no longer exists.');
+            await movePhotos(photoIds, targetFolderId);
             expandedFolders.update((ids) => new Set(ids).add(targetFolderId));
             onSelectFolder(targetFolderId);
         } catch (error) {
@@ -105,14 +107,18 @@
 
     async function handleDeletePhoto(photo: PhotoMeta, fromDisk: boolean) {
         try {
+            const selectedIds = $selectedPhotoIds.has(photo.id)
+                ? Array.from($selectedPhotoIds)
+                : [photo.id];
+            const count = selectedIds.length;
             const approved = await confirm(
                 fromDisk
-                    ? `Delete "${photo.file_name}" definitively from the disk?`
-                    : `Remove "${photo.file_name}" only from MAPO? The file will remain on the disk.`,
+                    ? `Move ${count === 1 ? `"${photo.file_name}"` : `${count} selected photos`} to MAPO trash? You can restore them with Undo.`
+                    : `Remove ${count === 1 ? `"${photo.file_name}"` : `${count} selected photos`} only from MAPO? The files will remain on the disk.`,
                 { title: 'MAPO', kind: fromDisk ? 'warning' : 'info' }
             );
             if (!approved) return;
-            await removePhoto(photo.id, fromDisk);
+            await removePhotos(selectedIds, fromDisk);
         } catch (error) {
             notifyError(error);
         }

@@ -3,6 +3,7 @@ import type {
     DroppedPath,
     Folder,
     PhotoMeta,
+    PhotoHistoryEntry,
     PositionedPhoto,
     ScanResult,
     AppSettings,
@@ -39,6 +40,18 @@ export async function scanRoots(paths: string[]): Promise<ScanResult> {
 
 export async function getPhotosMetadata(): Promise<PhotoMeta[]> {
     return await invokeDesktop<PhotoMeta[]>('get_photos_metadata');
+}
+
+export async function getPhotoHistory(): Promise<PhotoHistoryEntry[]> {
+    return await invokeDesktop<PhotoHistoryEntry[]>('get_photo_history');
+}
+
+export async function undoPhotoAction(): Promise<PhotoHistoryEntry> {
+    return await invokeDesktop<PhotoHistoryEntry>('undo_photo_action');
+}
+
+export async function redoPhotoAction(): Promise<PhotoHistoryEntry> {
+    return await invokeDesktop<PhotoHistoryEntry>('redo_photo_action');
 }
 
 export async function reconcileLibrary(): Promise<number> {

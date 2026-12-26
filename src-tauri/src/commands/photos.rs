@@ -1,6 +1,8 @@
 use crate::cache::{self, CacheState};
-use crate::db::DbState;
-use crate::models::{DroppedPath, DroppedPathKind, Folder, PhotoMeta, PositionedPhoto};
+use crate::db::{DbState, PhotoHistoryAction};
+use crate::models::{
+    DroppedPath, DroppedPathKind, Folder, PhotoHistoryEntry, PhotoMeta, PositionedPhoto,
+};
 use crate::{color, filesystem, layout, scanner, thumbnail};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -165,6 +167,285 @@ fn is_protected_directory(path: &std::path::Path) -> bool {
 pub async fn get_photos_metadata(state: State<'_, DbState>) -> Result<Vec<PhotoMeta>, String> {
     let conn = state.0.lock().map_err(|e| e.to_string())?;
     crate::db::fetch_all_photos(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_photo_history(
+    state: State<'_, DbState>,
+) -> Result<Vec<PhotoHistoryEntry>, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    crate::db::fetch_photo_history(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn undo_photo_action(
+    app: AppHandle,
+    state: State<'_, DbState>,
+) -> Result<PhotoHistoryEntry, String> {
+    apply_photo_history_action(app, state, true).await
+}
+
+#[tauri::command]
+pub async fn redo_photo_action(
+    app: AppHandle,
+    state: State<'_, DbState>,
+) -> Result<PhotoHistoryEntry, String> {
+    apply_photo_history_action(app, state, false).await
+}
+
+async fn apply_photo_history_action(
+    app: AppHandle,
+    state: State<'_, DbState>,
+    undo: bool,
+) -> Result<PhotoHistoryEntry, String> {
+    let action = {
+        let conn = state.0.lock().map_err(|error| error.to_string())?;
+        crate::db::next_photo_history_action(&conn, undo)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| {
+                if undo {
+                    "There are no photo actions to undo.".to_string()
+                } else {
+                    "There are no photo actions to redo.".to_string()
+                }
+            })?
+    };
+
+    match action.action.as_str() {
+        "move" | "rename" => apply_history_location(&app, &state, &action, undo).await?,
+        "remove" if undo => restore_removed_photo(&state, &action)?,
+        "remove" => {
+            let conn = state.0.lock().map_err(|error| error.to_string())?;
+            crate::db::delete_photo_for_history_action(&conn, action.id, action.photo_id, false)
+                .map_err(|error| error.to_string())?;
+            remove_cached_photo_images(&app, action.photo_id);
+        }
+        "delete" if undo => restore_deleted_photo(&app, &state, &action).await?,
+        "delete" => move_deleted_photo_to_trash(&app, &state, &action).await?,
+        other => return Err(format!("unsupported photo history action: {other}")),
+    }
+
+    let conn = state.0.lock().map_err(|error| error.to_string())?;
+    crate::db::fetch_photo_history(&conn)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .find(|entry| entry.id == action.id)
+        .ok_or_else(|| format!("photo history entry {} disappeared", action.id))
+}
+
+async fn apply_history_location(
+    app: &AppHandle,
+    state: &State<'_, DbState>,
+    action: &PhotoHistoryAction,
+    undo: bool,
+) -> Result<(), String> {
+    let source = if undo {
+        action.new_path.as_deref()
+    } else {
+        action.old_path.as_deref()
+    }
+    .ok_or_else(|| "history entry is missing its source path".to_string())?;
+    let destination = if undo {
+        action.old_path.as_deref()
+    } else {
+        action.new_path.as_deref()
+    }
+    .ok_or_else(|| "history entry is missing its destination path".to_string())?;
+    let old_folder_id = if undo {
+        action.old_folder_id
+    } else {
+        action.new_folder_id
+    };
+    let source_path = PathBuf::from(source);
+    let destination_path = PathBuf::from(destination);
+    if source_path != destination_path {
+        let source_for_move = source_path.clone();
+        let destination_for_move = destination_path.clone();
+        tokio::task::spawn_blocking(move || {
+            filesystem::move_photo_to_path(&source_for_move, &destination_for_move)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+    } else if !source_path.is_file() {
+        return Err(format!("photo file is missing: {}", source_path.display()));
+    }
+
+    let file_name = destination_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "history path has an invalid file name".to_string())?;
+    let update = match state.0.lock() {
+        Ok(conn) => crate::db::apply_history_location(
+            &conn,
+            action.id,
+            action.photo_id,
+            destination,
+            file_name,
+            old_folder_id,
+            undo,
+        )
+        .map_err(|error| error.to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+    if let Err(error) = update {
+        if source_path != destination_path {
+            let rollback_source = destination_path;
+            let rollback_destination = source_path.clone();
+            let rollback = tokio::task::spawn_blocking(move || {
+                filesystem::move_photo_to_path(&rollback_source, &rollback_destination)
+            })
+            .await
+            .map_err(|rollback_error| rollback_error.to_string())?;
+            if let Err(rollback_error) = rollback {
+                return Err(format!(
+                    "history database update failed: {error}; could not restore photo to {}: {rollback_error}",
+                    source_path.display()
+                ));
+            }
+        }
+        return Err(error);
+    }
+    remove_cached_photo_images(app, action.photo_id);
+    Ok(())
+}
+
+fn restore_removed_photo(
+    state: &State<'_, DbState>,
+    action: &PhotoHistoryAction,
+) -> Result<(), String> {
+    let path = action
+        .old_path
+        .as_deref()
+        .ok_or_else(|| "history entry is missing the removed photo path".to_string())?;
+    if !PathBuf::from(path).is_file() {
+        return Err(format!(
+            "photo file is missing and cannot be restored: {path}"
+        ));
+    }
+    restore_photo_record(state, action, path)
+}
+
+async fn restore_deleted_photo(
+    app: &AppHandle,
+    state: &State<'_, DbState>,
+    action: &PhotoHistoryAction,
+) -> Result<(), String> {
+    let trash_path = action
+        .trash_path
+        .as_deref()
+        .ok_or_else(|| "this older disk deletion has no recoverable trash copy".to_string())?;
+    let original_path = action
+        .old_path
+        .as_deref()
+        .ok_or_else(|| "history entry is missing the deleted photo path".to_string())?;
+    let source = PathBuf::from(trash_path);
+    let destination = PathBuf::from(original_path);
+    tokio::task::spawn_blocking({
+        let source = source.clone();
+        let destination = destination.clone();
+        move || filesystem::move_photo_to_path(&source, &destination)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+
+    if let Err(error) = restore_photo_record(state, action, original_path) {
+        let rollback_source = destination;
+        let rollback_destination = source.clone();
+        let rollback = tokio::task::spawn_blocking(move || {
+            filesystem::move_photo_to_path(&rollback_source, &rollback_destination)
+        })
+        .await
+        .map_err(|rollback_error| rollback_error.to_string())?;
+        return match rollback {
+            Ok(_) => Err(error),
+            Err(rollback_error) => Err(format!(
+                "{error}; could not return photo to trash at {}: {rollback_error}",
+                source.display()
+            )),
+        };
+    }
+    remove_cached_photo_images(app, action.photo_id);
+    Ok(())
+}
+
+fn restore_photo_record(
+    state: &State<'_, DbState>,
+    action: &PhotoHistoryAction,
+    path: &str,
+) -> Result<(), String> {
+    let original_path = action
+        .original_path
+        .as_deref()
+        .ok_or_else(|| "history entry has no photo metadata to restore".to_string())?;
+    let file_size = action
+        .file_size
+        .ok_or_else(|| "history entry has no photo size to restore".to_string())?;
+    let conn = state.0.lock().map_err(|error| error.to_string())?;
+    crate::db::restore_photo_from_history(
+        &conn,
+        action.id,
+        action.photo_id,
+        path,
+        action.old_folder_id,
+        &action.file_name,
+        original_path,
+        action.dominant_color_lab.as_deref(),
+        action.width,
+        action.height,
+        action.taken_at.as_deref(),
+        file_size,
+    )
+    .map_err(|error| error.to_string())
+}
+
+async fn move_deleted_photo_to_trash(
+    app: &AppHandle,
+    state: &State<'_, DbState>,
+    action: &PhotoHistoryAction,
+) -> Result<(), String> {
+    let original_path = action
+        .old_path
+        .as_deref()
+        .ok_or_else(|| "history entry is missing the deleted photo path".to_string())?;
+    let trash_path = action
+        .trash_path
+        .as_deref()
+        .ok_or_else(|| "history entry has no recoverable trash path".to_string())?;
+    let source = PathBuf::from(original_path);
+    let destination = PathBuf::from(trash_path);
+    tokio::task::spawn_blocking({
+        let source = source.clone();
+        let destination = destination.clone();
+        move || filesystem::move_photo_to_path(&source, &destination)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+
+    let deletion = match state.0.lock() {
+        Ok(conn) => {
+            crate::db::delete_photo_for_history_action(&conn, action.id, action.photo_id, false)
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    if let Err(error) = deletion {
+        let rollback_source = destination;
+        let rollback_destination = source.clone();
+        let rollback = tokio::task::spawn_blocking(move || {
+            filesystem::move_photo_to_path(&rollback_source, &rollback_destination)
+        })
+        .await
+        .map_err(|rollback_error| rollback_error.to_string())?;
+        return match rollback {
+            Ok(_) => Err(error),
+            Err(rollback_error) => Err(format!(
+                "history database update failed: {error}; could not restore photo to {}: {rollback_error}",
+                source.display()
+            )),
+        };
+    }
+    remove_cached_photo_images(app, action.photo_id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -738,17 +1019,73 @@ pub async fn delete_photo(
         return Ok(0);
     };
 
-    if args.delete_from_disk {
-        match tokio::fs::remove_file(&path).await {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("cannot delete {path}: {error}")),
-        }
-    }
+    let trash_path = if args.delete_from_disk {
+        let photo_id = args.photo_id;
+        let trash_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| format!("cannot resolve app data directory: {error}"))?
+            .join("trash");
+        tokio::fs::create_dir_all(&trash_dir)
+            .await
+            .map_err(|error| format!("cannot create app trash directory: {error}"))?;
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_nanos();
+        let file_name = PathBuf::from(&path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| "photo has an invalid file name".to_string())?
+            .to_string();
+        let trash_dir_for_move = trash_dir.clone();
+        let source = PathBuf::from(&path);
+        let moved = tokio::task::spawn_blocking(move || {
+            let filename = format!("{photo_id}-{timestamp}-{file_name}");
+            let target = trash_dir_for_move.join(filename);
+            filesystem::move_photo_to_path(&source, &target)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        Some(moved.to_string_lossy().into_owned())
+    } else {
+        None
+    };
 
-    let conn = state.0.lock().map_err(|e| e.to_string())?;
-    let deleted = crate::db::delete_photo(&conn, args.photo_id).map_err(|e| e.to_string())?;
-    drop(conn);
+    let deleted = match state.0.lock() {
+        Ok(conn) => crate::db::delete_photo_with_history(
+            &conn,
+            args.photo_id,
+            args.delete_from_disk,
+            trash_path.as_deref(),
+        )
+        .map_err(|error| error.to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+    let deleted = match deleted {
+        Ok(deleted) => deleted,
+        Err(error) => {
+            if let Some(trash_path) = trash_path {
+                let source = PathBuf::from(trash_path);
+                let destination = PathBuf::from(path);
+                let destination_display = destination.display().to_string();
+                let rollback = tokio::task::spawn_blocking(move || {
+                    filesystem::move_photo_to_path(&source, &destination)
+                })
+                .await
+                .map_err(|rollback_error| rollback_error.to_string())?;
+                return match rollback {
+                    Ok(_) => Err(format!(
+                        "database update failed: {error}; photo was restored to its original path"
+                    )),
+                    Err(rollback_error) => Err(format!(
+                        "database update failed: {error}; could not restore photo to {destination_display}: {rollback_error}"
+                    )),
+                };
+            }
+            return Err(error);
+        }
+    };
     if deleted > 0 {
         remove_cached_photo_images(&app, args.photo_id);
     }
@@ -875,7 +1212,8 @@ pub async fn delete_photo_record(
     args: PhotoIdArgs,
 ) -> Result<usize, String> {
     let conn = state.0.lock().map_err(|e| e.to_string())?;
-    let deleted = crate::db::delete_photo(&conn, args.photo_id).map_err(|e| e.to_string())?;
+    let deleted = crate::db::delete_photo_with_history(&conn, args.photo_id, false, None)
+        .map_err(|e| e.to_string())?;
     drop(conn);
     if deleted > 0 {
         remove_cached_photo_images(&app, args.photo_id);

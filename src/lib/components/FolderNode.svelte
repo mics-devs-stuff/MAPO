@@ -2,8 +2,9 @@
     import type { Folder } from '../types';
     import { expandedFolders, toggleFolder } from '../stores/folders';
     import { activeFolderId, onSelectFolder } from '../stores/folderView';
-    import { movePhoto } from '../stores/library';
-    import { photoDropTarget } from '../stores/app';
+    import { movePhotos } from '../stores/library';
+    import { photoDropTarget, selectedPhotoIds } from '../stores/app';
+    import { folders } from '../stores/folders';
     import { IconName } from '../types/icons';
     import '../styles/folder-tree.css';
     import Icon from './Icon.svelte';
@@ -84,11 +85,34 @@
     async function handleDrop(event: DragEvent) {
         event.preventDefault();
         photoDropTarget.set(null);
-        const rawId = event.dataTransfer?.getData('application/x-mappo-photo-id');
-        const photoId = Number(rawId);
-        if (!Number.isInteger(photoId) || photoId <= 0) return;
+        const transfer = event.dataTransfer;
+        if (!transfer) return;
+        const rawIds = transfer.getData('application/x-mappo-photo-ids');
+        let candidateIds: unknown;
         try {
-            await movePhoto(photoId, folder.id);
+            candidateIds = rawIds
+                ? JSON.parse(rawIds)
+                : [Number(transfer.getData('application/x-mappo-photo-id'))];
+        } catch {
+            notifyError(new Error('The dragged photo selection is invalid.'));
+            return;
+        }
+        if (!Array.isArray(candidateIds)) {
+            notifyError(new Error('The dragged photo selection is invalid.'));
+            return;
+        }
+        const photoIds = Array.from(
+            new Set(
+                candidateIds.filter(
+                    (id): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0
+                )
+            )
+        );
+        if (photoIds.length === 0) return;
+        try {
+            const target = $folders.find((entry) => entry.id === folder.id);
+            if (!target) throw new Error('The destination folder no longer exists.');
+            await movePhotos(photoIds, folder.id);
             onSelectFolder(folder.id);
         } catch (error) {
             notifyError(error);
@@ -96,7 +120,14 @@
     }
 </script>
 
-<div class="folder-node" style="padding-left: {depth * 16}px;">
+<div
+    class="folder-node"
+    class:drop-target={
+        $photoDropTarget?.folderId === folder.id &&
+        $photoDropTarget.surface === 'sidebar'
+    }
+    style="padding-left: {depth * 16}px;"
+>
     <div
         class="folder-row folder-interactive ds-border"
         class:active={$activeFolderId === folder.id}
@@ -106,10 +137,10 @@
         }
         data-folder-id={folder.id}
         role="group"
-        on:pointerup={handleRowPointerUp}
-        on:dragover={handleDragOver}
-        on:dragleave={handleDragLeave}
-        on:drop={handleDrop}
+        onpointerup={handleRowPointerUp}
+        ondragover={handleDragOver}
+        ondragleave={handleDragLeave}
+        ondrop={handleDrop}
         title={folder.name}
     >
         <div
@@ -117,7 +148,7 @@
             role="button"
             tabindex="0"
             aria-expanded={isExpanded}
-            on:keydown={handleKeydown}
+            onkeydown={handleKeydown}
         >
             {#if subFolders.length > 0}
                 <span class="folder-caret" class:expanded={isExpanded}>
@@ -136,7 +167,10 @@
             <button
                 class="button-icon scan-btn"
                 type="button"
-                on:click|stopPropagation={handleScan}
+                onclick={(event) => {
+                    event.stopPropagation();
+                    void handleScan();
+                }}
                 title="Scan folder"
                 aria-label={`Scan ${folder.name}`}
                 use:tooltip
@@ -146,7 +180,10 @@
             <button
                 class="button-icon button-icon-warning delete-btn"
                 type="button"
-                on:click|stopPropagation={handleDelete}
+                onclick={(event) => {
+                    event.stopPropagation();
+                    void handleDelete();
+                }}
                 title="Remove from MAPO"
                 aria-label={`Remove ${folder.name} from MAPO`}
                 use:tooltip
@@ -176,6 +213,12 @@
     .folder-node {
         display: flex;
         flex-direction: column;
+    }
+
+    .folder-node.drop-target {
+        outline: 2px solid var(--color-accent);
+        outline-offset: -2px;
+        background: var(--color-brand-container);
     }
 
     .folder-row {

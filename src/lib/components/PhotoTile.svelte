@@ -5,10 +5,12 @@
         internalDraggedPhotoId,
         internalPhotoDrag,
         photoDropTarget,
+        selectedPhotoIds,
     } from '../stores/app';
     import type { PhotoMeta } from '../types';
     import { IconName } from '../types/icons';
     import Icon from './Icon.svelte';
+    import Checkbox from './Checkbox.svelte';
     import { notifyError } from '../stores/notifications';
     import { tooltip } from '../actions/tooltip';
 
@@ -24,7 +26,14 @@
          file_size: 0
      };
     export let selected: boolean = false;
-    export let onSelect: (id: number, multi: boolean) => void = () => {};
+    export let onSelect: (id: number, multi: boolean) => void = (id, multi) => {
+        selectedPhotoIds.update((ids) => {
+            const next = new Set(multi ? ids : []);
+            if (multi && next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
     export let onOpen: ((photoId: number) => void) | undefined = undefined;
     export let variant: 'mosaic' | 'grid' = 'mosaic';
     export let x = 0;
@@ -43,6 +52,7 @@
     let nameInput: HTMLInputElement | null = null;
     let suppressTileDrag = false;
 
+    $: isSelected = selected || $selectedPhotoIds.has(photo.id);
     $: fallbackColor = photo.dominant_color_lab
         ? `lab(${photo.dominant_color_lab[0]}% ${photo.dominant_color_lab[1]} ${photo.dominant_color_lab[2]})`
         : 'var(--color-skeleton)';
@@ -73,22 +83,35 @@
     }
 
     function handleClick(e: MouseEvent) {
+        if (e.shiftKey || e.metaKey || e.ctrlKey) {
+            e.preventDefault();
+            onSelect(photo.id, true);
+            return;
+        }
         if (variant === 'grid' && onOpen) {
             onOpen(photo.id);
             return;
         }
-        onSelect(photo.id, e.shiftKey || e.metaKey || e.ctrlKey);
+        onSelect(photo.id, false);
     }
 
     function handleKeydown(e: KeyboardEvent) {
         if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
+            if (e.shiftKey || e.metaKey || e.ctrlKey) {
+                onSelect(photo.id, true);
+                return;
+            }
             if (variant === 'grid' && onOpen) {
                 onOpen(photo.id);
                 return;
             }
-            onSelect(photo.id, e.shiftKey || e.metaKey || e.ctrlKey);
+            onSelect(photo.id, false);
         }
+    }
+
+    function toggleSelection() {
+        onSelect(photo.id, true);
     }
 
     function handleDoubleClick() {
@@ -103,6 +126,10 @@
         internalPhotoDrag.set(true);
         internalDraggedPhotoId.set(photo.id);
         e.dataTransfer.effectAllowed = 'move';
+        const draggedIds = $selectedPhotoIds.has(photo.id)
+            ? Array.from($selectedPhotoIds)
+            : [photo.id];
+        e.dataTransfer.setData('application/x-mappo-photo-ids', JSON.stringify(draggedIds));
         e.dataTransfer.setData('application/x-mappo-photo-id', String(photo.id));
         e.dataTransfer.setData('text/plain', String(photo.id));
     }
@@ -177,7 +204,7 @@
 
 <div
     class="tile"
-    class:selected
+    class:selected={isSelected}
     class:grid={variant === 'grid'}
     style="left: {x}px; top: {y}px; background: {fallbackColor};"
     on:click={handleClick}
@@ -192,6 +219,13 @@
     tabindex="0"
     aria-label={photo.file_name}
 >
+    <div class="tile-selection">
+        <Checkbox
+            checked={isSelected}
+            label={`Select ${photo.file_name}`}
+            onChange={toggleSelection}
+        />
+    </div>
     {#if onRename || onDelete}
         <div class="tile-actions">
             {#if onRename}
@@ -216,8 +250,8 @@
                 <button
                     class="button-icon button-icon-overlay button-icon-danger"
                     type="button"
-                    title="Delete from disk"
-                    aria-label="Delete from disk"
+                    title="Move to MAPO trash (undoable)"
+                    aria-label="Move to MAPO trash (undoable)"
                     use:tooltip
                     on:click|stopPropagation={() => onDelete?.(photo, true)}
                 ><Icon name={IconName.TrashCan} size="sm" /></button>
@@ -299,6 +333,21 @@
         gap: var(--space-1);
         opacity: 0;
         transition: opacity 0.15s;
+    }
+
+    .tile-selection {
+        position: absolute;
+        top: var(--space-1-75);
+        left: var(--space-1-75);
+        z-index: 30;
+        opacity: 0;
+        transition: opacity 0.15s;
+    }
+
+    .tile:hover .tile-selection,
+    .tile:focus-within .tile-selection,
+    .tile.selected .tile-selection {
+        opacity: 1;
     }
 
     .tile:hover .tile-actions,

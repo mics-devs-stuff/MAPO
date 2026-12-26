@@ -22,7 +22,7 @@
     export let loading: Set<number>;
     export let failedFolders: Set<number>;
     export let onToggle: (folderId: number) => void;
-    export let onMove: (photoId: number, folderId: number) => Promise<void>;
+    export let onMove: (photoIds: number[], folderId: number) => Promise<void>;
     export let onOpenPhoto: (folderId: number, photoId: number) => void;
     export let onRenameFolder: (folder: Folder, newName: string) => void | Promise<void>;
     export let onDeleteFolder: (folder: Folder, fromDisk: boolean) => void;
@@ -62,11 +62,31 @@
         event.preventDefault();
         event.stopPropagation();
         photoDropTarget.set(null);
-        const photoId = Number(
-            event.dataTransfer?.getData('application/x-mappo-photo-id')
+        const transfer = event.dataTransfer;
+        if (!transfer) return;
+        const selectedIds = transfer.getData('application/x-mappo-photo-ids');
+        let candidateIds: unknown;
+        try {
+            candidateIds = selectedIds
+                ? JSON.parse(selectedIds)
+                : [Number(transfer.getData('application/x-mappo-photo-id'))];
+        } catch {
+            notifyError(new Error('The dragged photo selection is invalid.'));
+            return;
+        }
+        if (!Array.isArray(candidateIds)) {
+            notifyError(new Error('The dragged photo selection is invalid.'));
+            return;
+        }
+        const photoIds = Array.from(
+            new Set(
+                candidateIds.filter(
+                    (id): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0
+                )
+            )
         );
-        if (!Number.isInteger(photoId) || photoId <= 0) return;
-        await onMove(photoId, folder.id);
+        if (photoIds.length === 0) return;
+        await onMove(photoIds, folder.id);
     }
 
     async function beginRename() {
@@ -321,7 +341,9 @@
 
     .folder-section.drop-target {
         border-color: var(--color-accent);
-        box-shadow: inset 0 0 0 2px var(--color-accent);
+        outline: 2px solid var(--color-accent);
+        outline-offset: -2px;
+        box-shadow: inset 0 0 0 1px var(--color-accent);
     }
 
     .folder-section.drop-target > .folder-header {

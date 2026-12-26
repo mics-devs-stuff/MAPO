@@ -10,6 +10,20 @@ export interface PhotoMeta {
     file_size: number;
 }
 
+export interface PhotoHistoryEntry {
+    id: number;
+    action: 'move' | 'rename' | 'delete' | 'remove';
+    photo_id: number;
+    file_name: string;
+    old_path: string | null;
+    new_path: string | null;
+    old_folder_id: number | null;
+    new_folder_id: number | null;
+    trash_path: string | null;
+    undone: boolean;
+    occurred_at: string;
+}
+
 export interface Folder {
     id: number;
     name: string;

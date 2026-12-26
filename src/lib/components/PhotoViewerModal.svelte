@@ -10,7 +10,7 @@
     import { photos } from '../stores/app';
     import { folders } from '../stores/folders';
     import { IconName } from '../types/icons';
-    import { movePhoto, renamePhotoItem } from '../stores/library';
+    import { movePhotos, renamePhotoItem } from '../stores/library';
     import Icon from './Icon.svelte';
     import { notifyError } from '../stores/notifications';
     import { tooltip } from '../actions/tooltip';
@@ -209,14 +209,13 @@
         const targetId = Number(destinationFolderId);
         if (!Number.isInteger(targetId) || !destinationFolderIds.has(targetId)) return;
         const photoId = currentPhoto.id;
-
         actionBusy = true;
         try {
             const sources = await getFolderSources(targetId);
             if (sources.length === 0) {
                 throw new Error('The selected folder has no filesystem destination.');
             }
-            await movePhoto(photoId, targetId);
+            await movePhotos([photoId], targetId);
             const updated = get(photos).find((photo) => photo.id === photoId);
             if (updated) updatePhotoViewerPhoto(updated);
             destinationFolderId = '';

@@ -7,7 +7,8 @@
     import PhotoViewerModal from './lib/components/PhotoViewerModal.svelte';
     import ToastHost from './lib/components/ToastHost.svelte';
     import { loadAppSettings, settingsOpen } from './lib/stores/theme';
-    import { notifyError } from './lib/stores/notifications';
+    import { notify, notifyError } from './lib/stores/notifications';
+    import { redoPhotoHistory, undoPhotoHistory } from './lib/stores/photoHistory';
     import './lib/styles/design-system.css';
     import './lib/styles/tooltip.css';
 
@@ -22,10 +23,42 @@
     });
 
     function handleShortcut(event: KeyboardEvent): void {
-        if ((event.metaKey || event.ctrlKey) && event.key === ',') {
+        const modifier = event.metaKey || event.ctrlKey;
+        if (modifier && event.key === ',') {
             event.preventDefault();
             settingsOpen.set(true);
+            return;
         }
+        if (!modifier || event.altKey || event.repeat) return;
+
+        const target = event.target;
+        if (
+            target instanceof HTMLElement &&
+            (target.isContentEditable ||
+                target.closest('input, textarea, select, [contenteditable="true"]'))
+        ) {
+            return;
+        }
+
+        const key = event.key.toLowerCase();
+        const undo = key === 'z' && !event.shiftKey;
+        const redo = key === 'y' || (key === 'z' && event.shiftKey);
+        if (!undo && !redo) return;
+
+        event.preventDefault();
+        void (async () => {
+            try {
+                const entry = await (undo ? undoPhotoHistory() : redoPhotoHistory());
+                if (entry) {
+                    notify(
+                        `${undo ? 'Undid' : 'Redid'} ${entry.action} of "${entry.file_name}".`,
+                        'success'
+                    );
+                }
+            } catch (error) {
+                notifyError(error);
+            }
+        })();
     }
 </script>
 

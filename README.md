@@ -9,11 +9,15 @@ MAPO (Multiple Aspect Photo Organizer) is a desktop photo organizer built with [
 - Search folders and photos by name.
 - Organize photos into folders and manage linked filesystem sources.
 - Rename, move, or remove photos and folders, with confirmation for destructive disk operations.
+- Multi-select photos with Shift-click or the tile checkbox; use Cmd/Ctrl+Z to undo and Cmd/Ctrl+Y (or Cmd/Ctrl+Shift+Z) to redo photo moves, renames, and removals.
+- Disk-deleted photos are kept in MAPO's app-managed trash so a deletion can be undone.
 - View photos at full size and regenerate missing thumbnails.
 - Drag photos between folders or drop photos and folders from your file manager into MAPO.
 - Customize the light and dark source palettes, font size, and typeface in Appearance settings (Cmd+, on macOS, Ctrl+, elsewhere).
 
 Appearance preferences are saved as versioned JSON in MAPO's application config directory. Each mode's source palette contains brand, white, neutral-light, neutral, black, success, error, danger, and warning colors. Semantic interface roles (surfaces, text, borders, selection, accents, and status containers) are derived from those source colors; they are not individually editable. The settings panel reports derived text-contrast ratios against WCAG AA as optional feedback. Low-contrast colors are allowed and remain the user's choice.
+
+Photo action history is stored in the application database. Disk-deleted photos are moved to the application data directory's `trash/` folder instead of being permanently removed, allowing undo; the recoverable copy remains there until the deletion is undone or the user removes it from the trash folder.
 
 ## Requirements
 

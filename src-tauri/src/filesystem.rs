@@ -80,6 +80,55 @@ pub fn move_photo_with_verification(source: &Path, dest_dir: &Path) -> Result<Pa
     }
 }
 
+pub fn move_photo_to_path(source: &Path, destination: &Path) -> Result<PathBuf, String> {
+    if source == destination {
+        return normalize_existing_path(source);
+    }
+    if destination.exists() {
+        return Err(format!(
+            "destination already exists: {}",
+            destination.display()
+        ));
+    }
+    let destination_dir = destination
+        .parent()
+        .ok_or_else(|| "destination has no parent directory".to_string())?;
+    if !destination_dir.is_dir() {
+        return Err(format!(
+            "destination directory does not exist: {}",
+            destination_dir.display()
+        ));
+    }
+    let destination_name = destination
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "destination has an invalid file name".to_string())?;
+    if source.parent() == Some(destination_dir) {
+        return rename_item(source, destination_name);
+    }
+
+    let moved = move_photo_with_verification(source, destination_dir)?;
+    if moved == destination {
+        return Ok(moved);
+    }
+    match rename_item(&moved, destination_name) {
+        Ok(path) => Ok(path),
+        Err(error) => {
+            let source_dir = source
+                .parent()
+                .ok_or_else(|| "source has no parent directory".to_string())?;
+            let rollback = move_photo_with_verification(&moved, source_dir)?;
+            if rollback.file_name() != source.file_name() {
+                return Err(format!(
+                    "{error}; rollback restored the file with an unexpected name at {}",
+                    rollback.display()
+                ));
+            }
+            Err(error)
+        }
+    }
+}
+
 pub fn copy_photo_with_verification(source: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
     if !source.is_file() {
         return Err(format!("source file not found: {}", source.display()));
@@ -205,6 +254,31 @@ mod tests {
         assert_eq!(
             fs::read(moved).expect("read moved photo"),
             b"test photo bytes"
+        );
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn moves_a_photo_to_an_exact_path_for_history_restore() {
+        let root = test_dir("history-move");
+        let source_dir = root.join("source");
+        let target_dir = root.join("target");
+        fs::create_dir_all(&source_dir).expect("create source directory");
+        fs::create_dir_all(&target_dir).expect("create target directory");
+        let source = source_dir.join("new-name.jpg");
+        let destination = target_dir.join("original-name.jpg");
+        fs::write(&source, b"history photo bytes").expect("write source");
+
+        let moved = move_photo_to_path(&source, &destination).expect("move photo");
+
+        assert_eq!(
+            moved,
+            normalize_existing_path(&destination).expect("resolve destination")
+        );
+        assert!(!source.exists());
+        assert_eq!(
+            fs::read(&destination).expect("read moved photo"),
+            b"history photo bytes"
         );
         fs::remove_dir_all(root).expect("remove test directory");
     }

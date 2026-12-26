@@ -347,7 +347,7 @@ mod tests {
         assert_eq!(settings.palette.dark.brand, "#628b48");
         assert_eq!(settings.palette.light.danger, "#b0413e");
     }
-    
+
     #[test]
     fn replaces_settings_json_without_leaving_a_backup() {
         let directory = std::env::temp_dir().join(format!(

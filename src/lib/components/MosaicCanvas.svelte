@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount, onDestroy } from 'svelte';
-    import { photos, viewMode } from '../stores/app';
+    import { photos, selectedPhotoIds, viewMode } from '../stores/app';
     import { computeColorLayout } from '../api/tauri';
     import type { PositionedPhoto, PhotoMeta } from '../types';
     import PhotoTile from './PhotoTile.svelte';
@@ -123,20 +123,17 @@
     }
 
     function selectPhoto(id: number, multi: boolean) {
-        const next = new Set(multi ? Array.from(selectedSet) : []);
-        if (multi && next.has(id)) {
-            next.delete(id);
-        } else {
-            next.add(id);
-        }
-        selectedSet = next;
+        selectedPhotoIds.update((ids) => {
+            const next = new Set(multi ? ids : []);
+            if (multi && next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
     }
 
     function openPhoto(photoId: number) {
         openPhotoViewer($photos, photoId);
     }
-
-    let selectedSet = $state<Set<number>>(new Set());
 
     // Virtualizzazione: solo tile nel viewport
     let visibleTiles = $derived.by(() => {
@@ -192,7 +189,7 @@
                 {photo}
                 x={pos.x}
                 y={pos.y}
-                selected={selectedSet.has(photo.id)}
+                selected={$selectedPhotoIds.has(photo.id)}
                 onSelect={selectPhoto}
                 onOpen={openPhoto}
                 draggable={true}

@@ -19,11 +19,9 @@ import {
     scanRoots,
 } from '../api/tauri';
 import type { ScanResult } from '../types';
-import { photos, libraryVersion } from './app';
+import { photos, libraryVersion, selectedPhotoIds } from './app';
 import { expandedFolders, folders } from './folders';
 import { activeFolderId, activeFolderPhotos } from './folderView';
-
-const movesInFlight = new Map<number, Promise<void>>();
 
 export async function refreshLibrary(): Promise<void> {
     await reconcileLibrary();
@@ -33,6 +31,10 @@ export async function refreshLibrary(): Promise<void> {
     ]);
     folders.set(folderList);
     photos.set(photoList);
+    const availablePhotoIds = new Set(photoList.map((photo) => photo.id));
+    selectedPhotoIds.update((ids) => new Set(
+        Array.from(ids).filter((photoId) => availablePhotoIds.has(photoId))
+    ));
     libraryVersion.update((version) => version + 1);
 }
 
@@ -157,9 +159,35 @@ export async function removePhoto(
     photoId: number,
     deleteFromDisk: boolean
 ): Promise<void> {
-    await deletePhoto(photoId, deleteFromDisk);
+    await removePhotos([photoId], deleteFromDisk);
+}
+
+export async function removePhotos(
+    photoIds: number[],
+    deleteFromDisk: boolean
+): Promise<void> {
+    const failures: string[] = [];
+    const completed: number[] = [];
+    for (const photoId of Array.from(new Set(photoIds))) {
+        try {
+            await deletePhoto(photoId, deleteFromDisk);
+            completed.push(photoId);
+        } catch (error) {
+            failures.push(`Photo ${photoId}: ${String(error)}`);
+        }
+    }
     await refreshLibrary();
     await refreshActiveFolder();
+    selectedPhotoIds.update((ids) => {
+        const next = new Set(ids);
+        for (const photoId of completed) next.delete(photoId);
+        return next;
+    });
+    if (failures.length > 0) {
+        throw new Error(
+            `${completed.length} of ${new Set(photoIds).size} photos deleted. ${failures.join('; ')}`
+        );
+    }
 }
 
 export async function renameFolderItem(
@@ -195,22 +223,35 @@ export async function removeFolder(
 }
 
 export async function movePhoto(photoId: number, targetFolderId: number): Promise<void> {
-    const existing = movesInFlight.get(photoId);
-    if (existing) return existing;
+    await movePhotos([photoId], targetFolderId);
+}
 
-    const operation = (async () => {
+export async function movePhotos(
+    photoIds: number[],
+    targetFolderId: number
+): Promise<void> {
+    const uniqueIds = Array.from(new Set(photoIds));
+    const completed: number[] = [];
+    const failures: string[] = [];
+    for (const photoId of uniqueIds) {
         try {
             await movePhotoToFolder(photoId, targetFolderId);
-        } finally {
-            await refreshLibrary();
-            await refreshActiveFolder();
+            completed.push(photoId);
+        } catch (error) {
+            failures.push(`Photo ${photoId}: ${String(error)}`);
         }
-    })();
-    movesInFlight.set(photoId, operation);
-    try {
-        await operation;
-    } finally {
-        if (movesInFlight.get(photoId) === operation) movesInFlight.delete(photoId);
+    }
+    await refreshLibrary();
+    await refreshActiveFolder();
+    selectedPhotoIds.update((ids) => {
+        const next = new Set(ids);
+        for (const photoId of completed) next.delete(photoId);
+        return next;
+    });
+    if (failures.length > 0) {
+        throw new Error(
+            `${completed.length} of ${uniqueIds.length} photos moved. ${failures.join('; ')}`
+        );
     }
 }
 

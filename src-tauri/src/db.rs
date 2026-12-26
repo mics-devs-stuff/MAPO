@@ -16,6 +16,25 @@ pub struct CacheEntry {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone)]
+pub struct PhotoHistoryAction {
+    pub id: i64,
+    pub action: String,
+    pub photo_id: i64,
+    pub file_name: String,
+    pub old_path: Option<String>,
+    pub new_path: Option<String>,
+    pub old_folder_id: Option<i64>,
+    pub new_folder_id: Option<i64>,
+    pub trash_path: Option<String>,
+    pub original_path: Option<String>,
+    pub dominant_color_lab: Option<String>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub taken_at: Option<String>,
+    pub file_size: Option<i64>,
+}
+
 pub fn init(app: &AppHandle) -> Result<DbState> {
     let db_path = get_db_path(app);
 
@@ -87,8 +106,56 @@ pub(crate) fn initialize_connection(conn: &Connection) -> Result<()> {
         );
 
         CREATE INDEX IF NOT EXISTS idx_folder_sources_folder ON folder_sources(folder_id);
+
+        CREATE TABLE IF NOT EXISTS photo_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            action TEXT NOT NULL,
+            photo_id INTEGER NOT NULL,
+            file_name TEXT NOT NULL,
+            old_path TEXT,
+            new_path TEXT,
+            old_folder_id INTEGER,
+            new_folder_id INTEGER,
+            trash_path TEXT,
+            original_path TEXT,
+            dominant_color_lab TEXT,
+            width INTEGER,
+            height INTEGER,
+            taken_at TEXT,
+            file_size INTEGER,
+            undone INTEGER NOT NULL DEFAULT 0,
+            occurred_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_photo_history_occurred_at
+            ON photo_history(occurred_at DESC, id DESC);
         "#,
     )?;
+
+    for (column, definition) in [
+        ("trash_path", "TEXT"),
+        ("original_path", "TEXT"),
+        ("dominant_color_lab", "TEXT"),
+        ("width", "INTEGER"),
+        ("height", "INTEGER"),
+        ("taken_at", "TEXT"),
+        ("file_size", "INTEGER"),
+        ("undone", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM pragma_table_info('photo_history') WHERE name = ?1
+             )",
+            params![column],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            conn.execute(
+                &format!("ALTER TABLE photo_history ADD COLUMN {column} {definition}"),
+                [],
+            )?;
+        }
+    }
 
     let has_parent_folder_id: bool = conn.query_row(
         "SELECT EXISTS(
@@ -387,6 +454,12 @@ fn update_photo_location_transaction(
     file_name: &str,
 ) -> Result<Option<i64>> {
     let transaction = conn.unchecked_transaction()?;
+    let (old_path, old_file_name, old_folder_id): (String, String, Option<i64>) = transaction
+        .query_row(
+            "SELECT current_path, file_name, folder_id FROM photos WHERE id = ?",
+            params![photo_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
     let conflicting_id = transaction
         .query_row(
             "SELECT id FROM photos WHERE current_path = ? AND id <> ?",
@@ -412,12 +485,254 @@ fn update_photo_location_transaction(
     if updated == 0 {
         return Err(rusqlite::Error::QueryReturnedNoRows);
     }
+    let new_folder_id = folder_id.or(old_folder_id);
+    let action = if folder_id.is_some() {
+        "move"
+    } else {
+        "rename"
+    };
+    if old_path != current_path || old_file_name != file_name || old_folder_id != new_folder_id {
+        transaction.execute("DELETE FROM photo_history WHERE undone = 1", [])?;
+        transaction.execute(
+            "INSERT INTO photo_history
+             (action, photo_id, file_name, old_path, new_path, old_folder_id, new_folder_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            params![
+                action,
+                photo_id,
+                old_file_name,
+                old_path,
+                current_path,
+                old_folder_id,
+                new_folder_id
+            ],
+        )?;
+    }
     transaction.commit()?;
     Ok(conflicting_id)
 }
 
 pub fn delete_photo(conn: &Connection, photo_id: i64) -> Result<usize> {
     conn.execute("DELETE FROM photos WHERE id = ?", params![photo_id])
+}
+
+pub fn delete_photo_with_history(
+    conn: &Connection,
+    photo_id: i64,
+    delete_from_disk: bool,
+    trash_path: Option<&str>,
+) -> Result<usize> {
+    let transaction = conn.unchecked_transaction()?;
+    let photo = transaction
+        .query_row(
+            "SELECT file_name, current_path, folder_id, original_path, dominant_color_lab,
+                    width, height, taken_at, file_size
+             FROM photos WHERE id = ?",
+            params![photo_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
+                    row.get::<_, Option<i64>>(6)?,
+                    row.get::<_, Option<String>>(7)?,
+                    row.get::<_, i64>(8)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((file_name, path, folder_id, original_path, color, width, height, taken_at, size)) =
+        photo
+    else {
+        transaction.commit()?;
+        return Ok(0);
+    };
+    transaction.execute("DELETE FROM photo_history WHERE undone = 1", [])?;
+    transaction.execute(
+        "INSERT INTO photo_history
+         (action, photo_id, file_name, old_path, old_folder_id, trash_path, original_path,
+          dominant_color_lab, width, height, taken_at, file_size)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params![
+            if delete_from_disk { "delete" } else { "remove" },
+            photo_id,
+            file_name,
+            path,
+            folder_id,
+            trash_path,
+            original_path,
+            color,
+            width,
+            height,
+            taken_at,
+            size
+        ],
+    )?;
+    let deleted = transaction.execute("DELETE FROM photos WHERE id = ?", params![photo_id])?;
+    transaction.commit()?;
+    Ok(deleted)
+}
+
+pub fn fetch_photo_history(conn: &Connection) -> Result<Vec<crate::models::PhotoHistoryEntry>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, action, photo_id, file_name, old_path, new_path,
+                old_folder_id, new_folder_id, trash_path, undone, occurred_at
+         FROM photo_history
+         ORDER BY id DESC
+         LIMIT 500",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(crate::models::PhotoHistoryEntry {
+            id: row.get(0)?,
+            action: row.get(1)?,
+            photo_id: row.get(2)?,
+            file_name: row.get(3)?,
+            old_path: row.get(4)?,
+            new_path: row.get(5)?,
+            old_folder_id: row.get(6)?,
+            new_folder_id: row.get(7)?,
+            trash_path: row.get(8)?,
+            undone: row.get::<_, i64>(9)? != 0,
+            occurred_at: row.get(10)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn next_photo_history_action(
+    conn: &Connection,
+    undo: bool,
+) -> Result<Option<PhotoHistoryAction>> {
+    let state = if undo { 0 } else { 1 };
+    let ordering = if undo { "DESC" } else { "ASC" };
+    let sql = format!(
+        "SELECT id, action, photo_id, file_name, old_path, new_path, old_folder_id,
+                new_folder_id, trash_path, original_path, dominant_color_lab, width,
+                height, taken_at, file_size
+         FROM photo_history
+         WHERE undone = ?
+           AND (
+               action IN ('move', 'rename')
+               OR (action = 'remove' AND original_path IS NOT NULL AND file_size IS NOT NULL)
+               OR (action = 'delete' AND trash_path IS NOT NULL
+                   AND original_path IS NOT NULL AND file_size IS NOT NULL)
+           )
+         ORDER BY id {ordering} LIMIT 1"
+    );
+    conn.query_row(&sql, params![state], |row| {
+        Ok(PhotoHistoryAction {
+            id: row.get(0)?,
+            action: row.get(1)?,
+            photo_id: row.get(2)?,
+            file_name: row.get(3)?,
+            old_path: row.get(4)?,
+            new_path: row.get(5)?,
+            old_folder_id: row.get(6)?,
+            new_folder_id: row.get(7)?,
+            trash_path: row.get(8)?,
+            original_path: row.get(9)?,
+            dominant_color_lab: row.get(10)?,
+            width: row.get(11)?,
+            height: row.get(12)?,
+            taken_at: row.get(13)?,
+            file_size: row.get(14)?,
+        })
+    })
+    .optional()
+}
+
+pub fn restore_photo_from_history(
+    conn: &Connection,
+    history_id: i64,
+    photo_id: i64,
+    path: &str,
+    folder_id: Option<i64>,
+    file_name: &str,
+    original_path: &str,
+    dominant_color_lab: Option<&str>,
+    width: Option<i64>,
+    height: Option<i64>,
+    taken_at: Option<&str>,
+    file_size: i64,
+) -> Result<()> {
+    let transaction = conn.unchecked_transaction()?;
+    transaction.execute(
+        "INSERT INTO photos
+         (id, current_path, original_path, file_name, dominant_color_lab, width, height,
+          taken_at, folder_id, file_size)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params![
+            photo_id,
+            path,
+            original_path,
+            file_name,
+            dominant_color_lab,
+            width,
+            height,
+            taken_at,
+            folder_id,
+            file_size
+        ],
+    )?;
+    let changed = transaction.execute(
+        "UPDATE photo_history SET undone = 1 WHERE id = ? AND undone = 0",
+        params![history_id],
+    )?;
+    if changed == 0 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    transaction.commit()
+}
+
+pub fn apply_history_location(
+    conn: &Connection,
+    history_id: i64,
+    photo_id: i64,
+    path: &str,
+    file_name: &str,
+    folder_id: Option<i64>,
+    undone: bool,
+) -> Result<()> {
+    let transaction = conn.unchecked_transaction()?;
+    let changed = transaction.execute(
+        "UPDATE photos SET current_path = ?, file_name = ?, folder_id = ? WHERE id = ?",
+        params![path, file_name, folder_id, photo_id],
+    )?;
+    if changed == 0 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    let history_changed = transaction.execute(
+        "UPDATE photo_history SET undone = ? WHERE id = ? AND undone = ?",
+        params![i64::from(undone), history_id, i64::from(!undone)],
+    )?;
+    if history_changed == 0 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    transaction.commit()
+}
+
+pub fn delete_photo_for_history_action(
+    conn: &Connection,
+    history_id: i64,
+    photo_id: i64,
+    undone: bool,
+) -> Result<()> {
+    let transaction = conn.unchecked_transaction()?;
+    let changed = transaction.execute("DELETE FROM photos WHERE id = ?", params![photo_id])?;
+    if changed == 0 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    let history_changed = transaction.execute(
+        "UPDATE photo_history SET undone = ? WHERE id = ? AND undone = ?",
+        params![i64::from(undone), history_id, i64::from(!undone)],
+    )?;
+    if history_changed == 0 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    transaction.commit()
 }
 
 pub fn fetch_all_folders(conn: &Connection) -> Result<Vec<Folder>> {
@@ -822,6 +1137,159 @@ mod tests {
         delete_photo(&conn, photo_id).expect("delete photo");
 
         assert!(cache_entries(&conn).expect("read cache entries").is_empty());
+    }
+
+    #[test]
+    fn photo_history_records_moves_renames_and_removals() {
+        let conn = connection();
+        let photo_id = insert_test_photo(&conn, "/tmp/photo.jpg");
+        let folder_id = insert_folder(&conn, "destination", None).expect("insert folder");
+
+        move_photo_location(
+            &conn,
+            photo_id,
+            folder_id,
+            "/tmp/destination/photo.jpg",
+            "photo.jpg",
+        )
+        .expect("move photo location");
+        rename_photo_location(
+            &conn,
+            photo_id,
+            "/tmp/destination/renamed.jpg",
+            "renamed.jpg",
+        )
+        .expect("rename photo location");
+        delete_photo_with_history(&conn, photo_id, false, None).expect("remove photo");
+
+        let history = fetch_photo_history(&conn).expect("fetch photo history");
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0].action, "remove");
+        assert_eq!(
+            history[0].old_path.as_deref(),
+            Some("/tmp/destination/renamed.jpg")
+        );
+        assert_eq!(history[1].action, "rename");
+        assert_eq!(history[1].file_name, "photo.jpg");
+        assert_eq!(
+            history[1].new_path.as_deref(),
+            Some("/tmp/destination/renamed.jpg")
+        );
+        assert_eq!(history[2].action, "move");
+        assert_eq!(history[2].old_path.as_deref(), Some("/tmp/photo.jpg"));
+        assert_eq!(
+            history[2].new_path.as_deref(),
+            Some("/tmp/destination/photo.jpg")
+        );
+        assert_eq!(history[2].new_folder_id, Some(folder_id));
+    }
+
+    #[test]
+    fn photo_history_location_supports_undo_and_redo() {
+        let conn = connection();
+        let photo_id = insert_test_photo(&conn, "/tmp/photo.jpg");
+        let folder_id = insert_folder(&conn, "destination", None).expect("insert folder");
+        move_photo_location(
+            &conn,
+            photo_id,
+            folder_id,
+            "/tmp/destination/photo.jpg",
+            "photo.jpg",
+        )
+        .expect("move photo location");
+
+        let history = next_photo_history_action(&conn, true)
+            .expect("query undo action")
+            .expect("undo action exists");
+        apply_history_location(
+            &conn,
+            history.id,
+            photo_id,
+            "/tmp/photo.jpg",
+            "photo.jpg",
+            None,
+            true,
+        )
+        .expect("undo photo move");
+        assert_eq!(
+            photo_path(&conn, photo_id)
+                .expect("read photo path")
+                .as_deref(),
+            Some("/tmp/photo.jpg")
+        );
+
+        let history = next_photo_history_action(&conn, false)
+            .expect("query redo action")
+            .expect("redo action exists");
+        apply_history_location(
+            &conn,
+            history.id,
+            photo_id,
+            "/tmp/destination/photo.jpg",
+            "photo.jpg",
+            Some(folder_id),
+            false,
+        )
+        .expect("redo photo move");
+        assert_eq!(
+            photo_path(&conn, photo_id)
+                .expect("read photo path")
+                .as_deref(),
+            Some("/tmp/destination/photo.jpg")
+        );
+    }
+
+    #[test]
+    fn removed_photo_history_restores_metadata_for_undo_and_redo() {
+        let conn = connection();
+        let photo_id = insert_test_photo(&conn, "/tmp/photo.jpg");
+        delete_photo_with_history(&conn, photo_id, false, None).expect("remove photo");
+
+        let action = next_photo_history_action(&conn, true)
+            .expect("query undo action")
+            .expect("undo action exists");
+        restore_photo_from_history(
+            &conn,
+            action.id,
+            action.photo_id,
+            action.old_path.as_deref().expect("old path"),
+            action.old_folder_id,
+            &action.file_name,
+            action.original_path.as_deref().expect("original path"),
+            action.dominant_color_lab.as_deref(),
+            action.width,
+            action.height,
+            action.taken_at.as_deref(),
+            action.file_size.expect("file size"),
+        )
+        .expect("restore removed photo");
+        assert!(photo_path(&conn, photo_id)
+            .expect("read restored photo path")
+            .is_some());
+
+        delete_photo_for_history_action(&conn, action.id, photo_id, false)
+            .expect("redo photo removal");
+        assert!(photo_path(&conn, photo_id)
+            .expect("read removed photo path")
+            .is_none());
+    }
+
+    #[test]
+    fn disk_delete_history_keeps_trash_path_and_photo_metadata() {
+        let conn = connection();
+        let photo_id = insert_test_photo(&conn, "/tmp/photo.jpg");
+        let trash_path = "/app-data/trash/photo.jpg";
+
+        delete_photo_with_history(&conn, photo_id, true, Some(trash_path))
+            .expect("delete photo to trash");
+        let action = next_photo_history_action(&conn, true)
+            .expect("query undo action")
+            .expect("undo action exists");
+
+        assert_eq!(action.action, "delete");
+        assert_eq!(action.trash_path.as_deref(), Some(trash_path));
+        assert_eq!(action.original_path.as_deref(), Some("/tmp/photo.jpg"));
+        assert_eq!(action.file_size, Some(10));
     }
 
     fn insert_test_photo(conn: &Connection, path: &str) -> i64 {

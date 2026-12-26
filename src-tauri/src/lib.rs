@@ -14,10 +14,11 @@ use commands::photos::{
     clear_generated_cache, compute_color_layout, create_folder, delete_folder,
     delete_folder_from_disk, delete_photo, delete_photo_record, ensure_folder_for_source,
     extract_colors_for_all, get_folder_sources, get_folders, get_generated_cache_reclaimable_bytes,
-    get_photo_viewer_image, get_photos_in_folder, get_photos_metadata,
+    get_photo_history, get_photo_viewer_image, get_photos_in_folder, get_photos_metadata,
     get_recursive_folder_sources, get_thumbnail, import_external_photos, inspect_dropped_paths,
-    move_photo_to_folder, reconcile_library, remove_folder_source, rename_folder, rename_photo,
-    repair_missing_thumbnails, set_folder_badge, set_viewer_cache_photo_active, update_folder,
+    move_photo_to_folder, reconcile_library, redo_photo_action, remove_folder_source,
+    rename_folder, rename_photo, repair_missing_thumbnails, set_folder_badge,
+    set_viewer_cache_photo_active, undo_photo_action, update_folder,
 };
 use commands::scan::scan_roots;
 use settings::{get_app_settings, save_app_settings};
@@ -69,6 +70,9 @@ pub fn run() {
             scan_roots,
             reconcile_library,
             get_photos_metadata,
+            get_photo_history,
+            undo_photo_action,
+            redo_photo_action,
             inspect_dropped_paths,
             get_thumbnail,
             get_photo_viewer_image,
