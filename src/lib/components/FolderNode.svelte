@@ -6,10 +6,10 @@
     import { photoDropTarget, selectedPhotoIds } from '../stores/app';
     import { folders } from '../stores/folders';
     import { IconName } from '../types/icons';
-    import '../styles/folder-tree.css';
     import Icon from './Icon.svelte';
     import { notifyError } from '../stores/notifications';
     import { tooltip } from '../actions/tooltip';
+    import '../styles/folder-tree.css';
 
     export let folder: Folder;
     export let depth: number = 0;

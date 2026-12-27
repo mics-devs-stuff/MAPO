@@ -4,11 +4,11 @@
     import { activeFolderId } from '../stores/folderView';
     import { photoDropTarget } from '../stores/app';
     import { IconName } from '../types/icons';
-    import '../styles/folder-tree.css';
     import Icon from './Icon.svelte';
     import PhotoTile from './PhotoTile.svelte';
     import { notifyError } from '../stores/notifications';
     import { tooltip } from '../actions/tooltip';
+    import '../styles/folder-tree.css';
 
     export let folder: Folder;
     export let depth = 0;

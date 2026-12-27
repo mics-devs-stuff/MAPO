@@ -23,8 +23,8 @@ import { photos, libraryVersion, selectedPhotoIds } from './app';
 import { expandedFolders, folders } from './folders';
 import { activeFolderId, activeFolderPhotos } from './folderView';
 
-export async function refreshLibrary(): Promise<void> {
-    await reconcileLibrary();
+export async function refreshLibrary(reconcile = false): Promise<void> {
+    if (reconcile) await reconcileLibrary();
     const [folderList, photoList] = await Promise.all([
         getFolders(),
         getPhotosMetadata(),

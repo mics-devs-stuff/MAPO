@@ -257,12 +257,10 @@ pub fn cache_total_bytes(conn: &Connection) -> Result<u64> {
 }
 
 fn get_db_path(app: &AppHandle) -> PathBuf {
-    let data_dir = app.path().app_data_dir().unwrap_or_else(|_| {
-        eprintln!("app data directory unavailable; falling back to current directory");
-        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-    });
-
-    data_dir.join("mappo.db")
+    app.path()
+        .app_data_dir()
+        .expect("MAPO could not resolve a persistent application data directory")
+        .join("mappo.db")
 }
 
 pub fn insert_photo(

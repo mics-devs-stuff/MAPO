@@ -31,6 +31,11 @@ jobs:
             target: ""
             args: "--bundles appimage,deb"
 
+          # Windows 10/11 x64 build
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: "--target x86_64-pc-windows-msvc --bundles nsis"
+
     runs-on: ${{ matrix.platform }}
 
     steps:
@@ -40,7 +45,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: lts/*
+          node-version: "22"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -109,4 +114,26 @@ jobs:
             -name '*.dmg' \
             -o -iname '*.appimage' \
             -o -name '*.deb' \
+            -o -iname '*.exe' \
           \) -print
+
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            count=$(find src-tauri/target -type f -iname '*.dmg' | wc -l | tr -d ' ')
+            if [ "$count" -ne 1 ]; then
+              echo "::error::Expected exactly one DMG, found $count"
+              exit 1
+            fi
+          elif [[ "${{ runner.os }}" == "Linux" ]]; then
+            appimage_count=$(find src-tauri/target -type f -iname '*.AppImage' | wc -l | tr -d ' ')
+            deb_count=$(find src-tauri/target -type f -iname '*.deb' | wc -l | tr -d ' ')
+            if [ "$appimage_count" -lt 1 ] || [ "$deb_count" -lt 1 ]; then
+              echo "::error::Expected AppImage and DEB bundles (found $appimage_count AppImage, $deb_count DEB)"
+              exit 1
+            fi
+          elif [[ "${{ runner.os }}" == "Windows" ]]; then
+            exe_count=$(find src-tauri/target -type f -path '*bundle/nsis/*.exe' | wc -l | tr -d ' ')
+            if [ "$exe_count" -lt 1 ]; then
+              echo "::error::Expected one Windows NSIS x64 installer, found $exe_count executable files"
+              exit 1
+            fi
+          fi

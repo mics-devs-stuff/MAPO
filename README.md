@@ -21,7 +21,7 @@ Photo action history is stored in the application database. Disk-deleted photos 
 
 ## Requirements
 
-- Node.js 20.19 or newer and pnpm.
+- Node.js 22 or newer with pnpm 11.
 - Rust 1.85 or newer.
 - Platform prerequisites from the [Tauri guide](https://tauri.app/start/prerequisites/):
   - macOS: Xcode Command Line Tools.

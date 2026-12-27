@@ -8,7 +8,7 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use rayon::prelude::*;
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State};
 use walkdir::WalkDir;
 
@@ -153,14 +153,76 @@ fn remove_cached_photo_images(app: &AppHandle, photo_id: i64) {
     }
 }
 
-fn is_protected_directory(path: &std::path::Path) -> bool {
-    if path.parent().is_none() {
+fn is_protected_directory(path: &Path) -> bool {
+    is_protected_directory_with_home(path, std::env::var_os("HOME").map(PathBuf::from))
+}
+
+fn is_protected_directory_with_home(path: &Path, home: Option<PathBuf>) -> bool {
+    let Ok(canonical) = path.canonicalize() else {
+        return true;
+    };
+
+    if canonical.parent().is_none() {
         return true;
     }
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .and_then(|home| home.canonicalize().ok())
-        .is_some_and(|home| home == path)
+
+    let known_profile_parents: &[&str] = if cfg!(target_os = "macos") {
+        &["/Users"]
+    } else if cfg!(target_os = "windows") {
+        &["C:\\Users"]
+    } else {
+        &["/home", "/root"]
+    };
+    if known_profile_parents.iter().any(|parent| {
+        let parent = Path::new(parent);
+        canonical == parent
+            || canonical.starts_with(parent)
+                && canonical.components().count() <= parent.components().count() + 1
+    }) {
+        return true;
+    }
+
+    let Some(home) = home else {
+        return false;
+    };
+    let Ok(home) = home.canonicalize() else {
+        return true;
+    };
+    canonical == home || home.starts_with(&canonical)
+}
+
+#[cfg(test)]
+mod protected_directory_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("mapo-{name}-{suffix}"))
+    }
+
+    #[test]
+    fn rejects_filesystem_root() {
+        let root = if cfg!(target_os = "windows") {
+            r"C:\"
+        } else {
+            "/"
+        };
+        assert!(is_protected_directory_with_home(Path::new(root), None));
+    }
+
+    #[test]
+    fn rejects_home_and_its_parent() {
+        let home = temp_dir("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let parent = home.parent().unwrap();
+        assert!(is_protected_directory_with_home(&home, Some(home.clone())));
+        assert!(is_protected_directory_with_home(parent, Some(home.clone())));
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }
 
 #[tauri::command]
@@ -1170,7 +1232,7 @@ pub async fn delete_folder_from_disk(
     let mut top_level_sources: Vec<PathBuf> = Vec::new();
     for source in sources {
         let path = PathBuf::from(source);
-        let normalized = filesystem::normalize_existing_path(&path).unwrap_or(path);
+        let normalized = filesystem::normalize_existing_path(&path)?;
         if is_protected_directory(&normalized) {
             return Err(format!(
                 "refusing to delete protected directory {}",

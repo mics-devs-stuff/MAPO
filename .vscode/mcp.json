@@ -1,12 +1,5 @@
 {
 	"servers": {
-		"MAPO-MCP": {
-			"type": "stdio",
-			"command": "/Users/user/Desktop/DEV/Codebase-MCP/venv/bin/python",
-			"args": [
-				"/Users/user/Desktop/DEV/Codebase-MCP/server.py"
-			]
-		}
 	},
 	"inputs": []
 }

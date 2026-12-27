@@ -14,11 +14,10 @@ pub fn scan_roots<F>(
 where
     F: Fn(usize, usize, &str),
 {
-    let all_files = collect_supported_files(&paths);
+    let (all_files, mut errors) = collect_supported_files(&paths);
     let total = all_files.len();
     let mut new_photos = 0usize;
     let mut skipped = 0usize;
-    let mut errors = Vec::new();
 
     for (idx, (path, file_name, size)) in all_files.iter().enumerate() {
         progress(idx + 1, total, file_name);
@@ -32,6 +31,8 @@ where
                         if let Err(e) = db::update_photo_dimensions(conn, photo_id, width, height) {
                             errors.push(format!("metadata update failed {path}: {e}"));
                         }
+                    } else {
+                        errors.push(format!("cannot read image dimensions {path}"));
                     }
                 }
                 Err(e) => errors.push(format!("{}: {}", path, e)),
@@ -48,13 +49,22 @@ where
     })
 }
 
-fn collect_supported_files(paths: &[String]) -> Vec<(String, String, u64)> {
+fn collect_supported_files(paths: &[String]) -> (Vec<(String, String, u64)>, Vec<String>) {
     let mut all_files = Vec::new();
+    let mut errors = Vec::new();
 
     for root in paths {
         for entry in WalkDir::new(root).follow_links(false) {
-            let Ok(entry) = entry else {
-                continue;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    let path = error
+                        .path()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|| root.clone());
+                    errors.push(format!("filesystem traversal failed {path}: {error}"));
+                    continue;
+                }
             };
 
             let path = entry.path();
@@ -62,7 +72,16 @@ fn collect_supported_files(paths: &[String]) -> Vec<(String, String, u64)> {
                 continue;
             }
 
-            let size = entry.metadata().map(|metadata| metadata.len()).unwrap_or(0);
+            let size = match entry.metadata() {
+                Ok(metadata) => metadata.len(),
+                Err(error) => {
+                    errors.push(format!(
+                        "metadata lookup failed {}: {error}",
+                        path.display()
+                    ));
+                    continue;
+                }
+            };
             let file_name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
@@ -74,7 +93,7 @@ fn collect_supported_files(paths: &[String]) -> Vec<(String, String, u64)> {
         }
     }
 
-    all_files
+    (all_files, errors)
 }
 
 pub fn is_supported_image(path: &Path) -> bool {

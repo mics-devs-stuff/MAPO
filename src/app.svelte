@@ -11,6 +11,7 @@
     import { redoPhotoHistory, undoPhotoHistory } from './lib/stores/photoHistory';
     import './lib/styles/design-system.css';
     import './lib/styles/tooltip.css';
+    import { matchesPrimaryShortcut, platform } from './lib/platform';
 
     onMount(async () => {
         if (isDesktopRuntime()) {
@@ -23,13 +24,15 @@
     });
 
     function handleShortcut(event: KeyboardEvent): void {
-        const modifier = event.metaKey || event.ctrlKey;
-        if (modifier && event.key === ',') {
+        if (matchesPrimaryShortcut(event, ',')) {
             event.preventDefault();
             settingsOpen.set(true);
             return;
         }
-        if (!modifier || event.altKey || event.repeat) return;
+        const primaryPressed = platform.primaryModifier === 'meta'
+            ? event.metaKey
+            : event.ctrlKey;
+        if (!primaryPressed || event.altKey || event.repeat) return;
 
         const target = event.target;
         if (
