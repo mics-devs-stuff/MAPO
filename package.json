@@ -1,6 +1,6 @@
 {
   "name": "MAPO",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Multiple Aspect Photo Organizer",
   "type": "module",
   "scripts": {
@@ -8,9 +8,11 @@
     "build": "vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
     "db:check": "cargo run --manifest-path src-tauri/Cargo.toml --bin db_integrity --"
   },
   "license": "MIT",
+  "packageManager": "pnpm@11.0.0",
   "dependencies": {
     "@tauri-apps/api": "~2.11.1",
     "@tauri-apps/plugin-dialog": "~2.7.3",
@@ -21,6 +23,7 @@
     "@sveltejs/vite-plugin-svelte": "^5.1.1",
     "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^26.6.12",
+    "svelte-check": "^4.3.5",
     "svelte": "^5.62.0",
     "typescript": "~5.9.3",
     "vite": "^6.4.6"

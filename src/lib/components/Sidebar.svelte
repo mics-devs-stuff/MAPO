@@ -43,12 +43,13 @@
     import { IconName } from '../types/icons';
     import { notify, notifyError } from '../stores/notifications';
     import { tooltipAttachment } from '../actions/tooltip';
+    import { platform } from '../platform';
 
     const desktopRuntime = isDesktopRuntime();
     let unlistenProgress: UnlistenFn | null = null;
     let unlistenDrop: UnlistenFn | null = null;
     let unlistenScale: UnlistenFn | null = null;
-    const webviewReportsLogicalDragPositions = navigator.userAgent.includes('Mac OS X');
+    const webviewReportsLogicalDragPositions = platform.webviewReportsLogicalDragPositions;
     let nativeScaleFactor = webviewReportsLogicalDragPositions
         ? 1
         : window.devicePixelRatio || 1;
@@ -129,7 +130,7 @@
                     void handleNativeDrop(event.payload.paths, x, y);
                 }
             });
-            await refreshLibrary();
+            await refreshLibrary(true);
             const repairedCount = await regenerateMissingThumbnails();
             if (repairedCount > 0) {
                 notify(
@@ -434,9 +435,7 @@
             <button
                 class="button-icon"
                 onclick={() => settingsOpen.set(true)}
-                title={navigator.userAgent.toLowerCase().includes('mac')
-                    ? 'Appearance settings (Cmd+,)'
-                    : 'Appearance settings (Ctrl+,)'}
+                title={`Appearance settings (${platform.primaryModifierLabel}+,)`}
                 aria-label="Open appearance settings"
                 {@attach staticTooltip}
             >

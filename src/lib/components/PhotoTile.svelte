@@ -13,6 +13,7 @@
     import Checkbox from './Checkbox.svelte';
     import { notifyError } from '../stores/notifications';
     import { tooltip } from '../actions/tooltip';
+    import { platform } from '../platform';
 
     export let photo: PhotoMeta = {
          id: 0,
@@ -83,7 +84,7 @@
     }
 
     function handleClick(e: MouseEvent) {
-        if (e.shiftKey || e.metaKey || e.ctrlKey) {
+        if (e.shiftKey || (platform.primaryModifier === 'meta' ? e.metaKey : e.ctrlKey)) {
             e.preventDefault();
             onSelect(photo.id, true);
             return;
@@ -98,7 +99,7 @@
     function handleKeydown(e: KeyboardEvent) {
         if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            if (e.shiftKey || e.metaKey || e.ctrlKey) {
+            if (e.shiftKey || (platform.primaryModifier === 'meta' ? e.metaKey : e.ctrlKey)) {
                 onSelect(photo.id, true);
                 return;
             }
@@ -207,17 +208,12 @@
     class:selected={isSelected}
     class:grid={variant === 'grid'}
     style="left: {x}px; top: {y}px; background: {fallbackColor};"
-    on:click={handleClick}
-    on:keydown={handleKeydown}
-    on:dblclick|stopPropagation={handleDoubleClick}
-    on:mousedown|capture={handlePointerDown}
-    on:mouseup|capture={handlePointerUp}
-    on:dragstart={handleDragStart}
-    on:dragend={handleDragEnd}
+    ondblclick={(event) => { event.stopPropagation(); handleDoubleClick(); }}
+    onmousedown={handlePointerDown}
+    onmouseup={handlePointerUp}
+    ondragstart={handleDragStart}
+    ondragend={handleDragEnd}
     {draggable}
-    role="button"
-    tabindex="0"
-    aria-label={photo.file_name}
 >
     <div class="tile-selection">
         <Checkbox
@@ -235,7 +231,7 @@
                     title="Rename photo"
                     aria-label="Rename photo"
                     use:tooltip
-                    on:click|stopPropagation={beginNameEdit}
+                    onclick={(event) => { event.stopPropagation(); beginNameEdit(); }}
                 ><Icon name={IconName.EditPencil} size="sm" /></button>
             {/if}
             {#if onDelete}
@@ -245,7 +241,7 @@
                     title="Remove only from MAPO"
                     aria-label="Remove only from MAPO"
                     use:tooltip
-                    on:click|stopPropagation={() => onDelete?.(photo, false)}
+                    onclick={(event) => { event.stopPropagation(); onDelete?.(photo, false); }}
                 ><Icon name={IconName.Close} size="sm" /></button>
                 <button
                     class="button-icon button-icon-overlay button-icon-danger"
@@ -253,16 +249,23 @@
                     title="Move to MAPO trash (undoable)"
                     aria-label="Move to MAPO trash (undoable)"
                     use:tooltip
-                    on:click|stopPropagation={() => onDelete?.(photo, true)}
+                    onclick={(event) => { event.stopPropagation(); onDelete?.(photo, true); }}
                 ><Icon name={IconName.TrashCan} size="sm" /></button>
             {/if}
         </div>
     {/if}
-    {#if thumbnailUrl}
-        <img src={thumbnailUrl} alt={photo.current_path} loading="lazy" draggable="false" />
-    {:else if loading}
-        <div class="skeleton"></div>
-    {/if}
+    <button
+        class="tile-open-action"
+        type="button"
+        aria-label={`Open ${photo.file_name}`}
+        onclick={handleClick}
+    >
+        {#if thumbnailUrl}
+            <img src={thumbnailUrl} alt={photo.current_path} loading="lazy" draggable="false" />
+        {:else if loading}
+            <div class="skeleton"></div>
+        {/if}
+    </button>
     {#if variant === 'grid'}
         <div class="photo-name">
             {#if editingName}
@@ -270,18 +273,18 @@
                     bind:this={nameInput}
                     bind:value={draftName}
                     aria-label="Name of the photo"
-                    on:keydown|stopPropagation={handleNameKeydown}
-                    on:blur={() => (editingName = false)}
-                    on:click|stopPropagation={handleNameClick}
-                    on:dblclick|stopPropagation={selectBaseName}
-                    on:dragstart|preventDefault|stopPropagation
+                    onkeydown={(event) => { event.stopPropagation(); handleNameKeydown(event); }}
+                    onblur={() => (editingName = false)}
+                    onclick={(event) => { event.stopPropagation(); handleNameClick(event); }}
+                    ondblclick={(event) => { event.stopPropagation(); selectBaseName(); }}
+                    ondragstart={(event) => { event.preventDefault(); event.stopPropagation(); }}
                 />
             {:else}
                 <button
                     type="button"
                     title="Click to rename"
                     use:tooltip
-                    on:click|stopPropagation={beginNameEdit}
+                    onclick={(event) => { event.stopPropagation(); beginNameEdit(); }}
                 >{photo.file_name}</button>
             {/if}
         </div>
@@ -322,6 +325,16 @@
         outline: 3px solid var(--color-accent);
         outline-offset: -3px;
         z-index: 20;
+    }
+
+    .tile-open-action {
+        display: block;
+        width: 100%;
+        height: 100%;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        cursor: pointer;
     }
 
     .tile-actions {

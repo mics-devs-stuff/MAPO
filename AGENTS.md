@@ -1,11 +1,11 @@
 # MAPPO Agents Guide
 
-MAPPO is a Tauri + SvelteKit + Rust photo management application with a dual-layer architecture: a TypeScript/Svelte frontend and a Rust backend.
+MAPO is a Tauri + Svelte 5 + Rust photo management application with a dual-layer architecture: a TypeScript/Svelte frontend and a Rust backend.
 
 ## Quick Start
 
 ### Development Commands
-- `npm run dev` — Start Vite dev server (SvelteKit) on localhost:1420 with HMR
+- `pnpm dev` — Start Vite on localhost:1420 with HMR
 - `npm run tauri dev` — Build and run the Tauri desktop app with hot reload
 - `npm run build` — Production build (frontend + Tauri)
 - `cargo check` (in `src-tauri/`) — Check Rust compilation
@@ -14,14 +14,13 @@ MAPPO is a Tauri + SvelteKit + Rust photo management application with a dual-lay
 ### Project Structure
 ```
 MAPPO/
-├── src/                    # SvelteKit frontend (TypeScript + Svelte)
+├── src/                    # Svelte 5 frontend (TypeScript)
 │   ├── lib/
 │   │   ├── api/tauri.ts    # Tauri IPC commands (exported functions)
 │   │   ├── components/     # Svelte UI components
-│   │   ├── stores/         # SvelteKit stores (app, folders, folderView)
+│   │   ├── stores/         # Svelte stores (app, folders, folderView)
 │   │   └── types/index.ts  # TypeScript interfaces
-│   ├── routes/+layout.ts   # Global layout (SSR disabled)
-│   ├── App.svelte          # Root component
+│   ├── app.svelte          # Root component
 │   └── main.ts             # Entry point
 ├── src-tauri/              # Rust backend (Tauri 2.x)
 │   ├── src/

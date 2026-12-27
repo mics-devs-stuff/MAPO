@@ -3,11 +3,9 @@
     import { IconName } from '../types/icons';
     import Icon from './Icon.svelte';
     import { tooltip } from '../actions/tooltip';
+    import { matchesPrimaryShortcut, platform } from '../platform';
 
-    const searchShortcut =
-        typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform)
-            ? 'Command+K'
-            : 'Ctrl+K';
+    const searchShortcut = `${platform.primaryModifierLabel}+K`;
     const searchTooltip = `Focus folder search (${searchShortcut})`;
     let searchInput: HTMLInputElement | null = null;
 
@@ -21,11 +19,14 @@
     }
 
     function handleShortcut(event: KeyboardEvent) {
+        if (!matchesPrimaryShortcut(event, 'k') || document.querySelector('dialog[open]')) {
+            return;
+        }
+        const target = event.target;
         if (
-            event.key.toLowerCase() !== 'k' ||
-            !(event.metaKey || event.ctrlKey) ||
-            event.altKey ||
-            document.querySelector('dialog[open]')
+            target instanceof HTMLElement &&
+            (target.isContentEditable ||
+                target.closest('input, textarea, select, [contenteditable="true"]'))
         ) {
             return;
         }
