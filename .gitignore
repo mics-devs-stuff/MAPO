@@ -16,11 +16,13 @@ coverage/
 # Rust build output (Cargo.lock is intentionally tracked)
 target/
 
-# Local environment and secrets
+# Local environment, editor state, and secrets
 .env
 .env.*
 !.env.example
-.vscode
+.vscode/
+.skills/
+.mcp.json
 
 # Logs and temporary files
 *.log
@@ -30,5 +32,5 @@ pnpm-debug.log*
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
-# Local editor state (keep shared .vscode settings trackable)
+# Other local editor state
 .idea/
