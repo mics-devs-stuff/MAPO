@@ -47,8 +47,8 @@
         flex: 1;
         min-height: 0;
         overflow-y: auto;
-        padding: var(--space-2) var(--space-2) var(--space-4);
-        border: 1px ridge var(--color-border);
+        padding: var(--space-4);
+        border-top: 1px solid var(--color-border);
     }
 
     .section-heading {

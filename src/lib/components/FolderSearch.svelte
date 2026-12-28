@@ -44,7 +44,7 @@
 
 <svelte:window onkeydown={handleShortcut} />
 
-<div class="folder-search ds-border" role="search" aria-label="Search folders and photos">
+<div class="folder-search" role="search" aria-label="Search folders and photos">
     <Icon name={IconName.Binoculars} size="sm" />
     <input
         bind:this={searchInput}
@@ -78,8 +78,7 @@
         align-items: center;
         gap: var(--space-2);
         min-width: 0;
-        padding: var(--space-1-5) var(--space-2-5);
-        background: var(--color-surface-inset);
+        padding: var(--space-1-5) 0;
         color: var(--color-text-muted);
 
         .folder-search-input {

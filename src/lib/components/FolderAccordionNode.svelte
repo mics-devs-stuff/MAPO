@@ -144,7 +144,7 @@
 </script>
 
 <section
-    class="folder-section ds-border"
+    class="folder-section"
     data-folder-id={folder.id}
     class:drop-target={
         $photoDropTarget?.folderId === folder.id &&
@@ -337,6 +337,7 @@
         position: relative;
         overflow: hidden;
         background: var(--color-surface);
+        border: 1px solid var(--color-border);
     }
 
     .folder-section.drop-target {
@@ -348,6 +349,7 @@
 
     .folder-section.drop-target > .folder-header {
         background: var(--color-brand-container);
+        border: 1px solid var(--color-border);
     }
 
     .folder-header {
@@ -373,7 +375,7 @@
         min-width: 0;
         flex: 1;
         display: flex;
-        align-items: flex-start;
+        align-items: center;
         justify-content: flex-start;
         gap: var(--space-2-25);
         padding: 0;
@@ -435,7 +437,7 @@
 
     .folder-content {
         padding: var(--space-3-5);
-        border-top: 1px solid var(--color-border-strong);
+        border-top: 1px solid var(--color-border);
         background: var(--color-surface-);
     }
 

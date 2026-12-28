@@ -129,7 +129,7 @@
     style="padding-left: {depth * 16}px;"
 >
     <div
-        class="folder-row folder-interactive ds-border"
+        class="folder-row folder-interactive"
         class:active={$activeFolderId === folder.id}
         class:drop-target={
             $photoDropTarget?.folderId === folder.id &&

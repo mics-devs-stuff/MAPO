@@ -510,12 +510,12 @@
         color: var(--color-text);
         display: flex;
         flex-direction: column;
-        border-right: 2px solid var(--color-border-strong);
+        border-right: 1px solid var(--color-border);
         overflow: hidden;
     }
 
     .sidebar-header {
-        padding: var(--space-5) var(--space-5) var(--space-4);
+        padding: var(--space-4) var(--space-4) var(--space-4);
     }
 
     .sidebar-heading {
@@ -536,7 +536,7 @@
         align-items: center;
         gap: var(--space-1);
         padding: var(--space-0-5) var(--space-1);
-        border: 1px solid var(--color-border-strong);
+        border: 1px solid var(--color-border);
         background: var(--color-surface);
         color: var(--color-text-secondary);
         cursor: pointer;
@@ -589,7 +589,7 @@
     }
 
     .actions {
-        padding: 0 var(--space-5);
+        padding: 0 var(--space-4);
         display: flex;
         flex-direction: column;
         gap: var(--space-2);
@@ -625,7 +625,7 @@
     }
 
     .progress-box {
-        margin: var(--space-3) var(--space-5) 0;
+        margin: var(--space-3) var(--space-4) 0;
         padding: var(--space-2-5);
         background: var(--color-surface-inset);
         font-size: var(--font-size-xs);
@@ -651,7 +651,7 @@
     .mode-switcher {
         display: flex;
         gap: var(--space-1);
-        margin: var(--space-5) var(--space-5) var(--space-4);
+        margin: var(--space-4) var(--space-4) var(--space-4);
         padding: var(--space-1);
         background: var(--color-surface-inset);
     }
@@ -670,7 +670,7 @@
     }
 
     .stats {
-        padding: var(--space-3) var(--space-5);
+        padding: var(--space-3) var(--space-4);
         border-top: 1px solid var(--color-border);
         font-size: var(--font-size-sm);
     }
