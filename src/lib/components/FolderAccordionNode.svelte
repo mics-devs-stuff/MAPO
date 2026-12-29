@@ -2,7 +2,7 @@
     import { tick } from 'svelte';
     import type { Folder, PhotoMeta } from '../types';
     import { activeFolderId } from '../stores/folderView';
-    import { photoDropTarget } from '../stores/app';
+    import { isScanning, photoDropTarget, photos } from '../stores/app';
     import { IconName } from '../types/icons';
     import Icon from './Icon.svelte';
     import PhotoTile from './PhotoTile.svelte';
@@ -31,15 +31,20 @@
         newName: string
     ) => void | Promise<void>;
     export let onDeletePhoto: (photo: PhotoMeta, fromDisk: boolean) => void;
+    export let onScan: (folderId: number) => Promise<void>;
 
     $: subFolders = children.get(folder.id) ?? [];
-    $: folderPhotos = photosByFolder.get(folder.id) ?? [];
-    $: visiblePhotos = isSearching
-        ? searchPhotosByFolder.get(folder.id) ?? []
-        : folderPhotos;
+    $: photoById = new Map($photos.map((photo) => [photo.id, photo]));
+    $: folderPhotos = (photosByFolder.get(folder.id) ?? []).map(
+        (photo) => photoById.get(photo.id) ?? photo
+    );
+    $: visiblePhotos = (
+        isSearching ? searchPhotosByFolder.get(folder.id) ?? [] : folderPhotos
+    ).map((photo) => photoById.get(photo.id) ?? photo);
     $: isExpanded = expanded.has(folder.id) || searchExpanded.has(folder.id);
     let editingName = false;
     let savingRename = false;
+    let scanning = false;
     let draftName = '';
     let nameInput: HTMLInputElement | null = null;
 
@@ -141,6 +146,19 @@
         event.stopPropagation();
         onToggle(folder.id);
     }
+
+    async function handleScan(event: MouseEvent) {
+        event.stopPropagation();
+        if (scanning || $isScanning) return;
+        scanning = true;
+        try {
+            await onScan(folder.id);
+        } catch (error) {
+            notifyError(error);
+        } finally {
+            scanning = false;
+        }
+    }
 </script>
 
 <section
@@ -221,6 +239,17 @@
             </div>
             <div class="folder-actions">
                 <button
+                    class="button-icon scan-btn"
+                    type="button"
+                    title="Scan folder"
+                    aria-label={`Scan ${folder.name}`}
+                    disabled={scanning || $isScanning}
+                    use:tooltip
+                    onclick={handleScan}
+                >
+                    <Icon name={IconName.Refresh} size="md" />
+                </button>
+                <button
                     class="button-icon"
                     type="button"
                     title="Rename folder"
@@ -270,6 +299,8 @@
                         {#each visiblePhotos as photo (photo.id)}
                             <PhotoTile
                                 {photo}
+                                selectionOrder={visiblePhotos}
+                                selectionContext={`folder:${folder.id}:${isSearching ? 'search' : 'all'}`}
                                 variant="grid"
                                 draggable={true}
                                 onOpen={(photoId) => onOpenPhoto(folder.id, photoId)}
@@ -289,6 +320,8 @@
                         {#each folderPhotos as photo (photo.id)}
                             <PhotoTile
                                 {photo}
+                                selectionOrder={folderPhotos}
+                                selectionContext={`folder:${folder.id}:all`}
                                 variant="grid"
                                 draggable={true}
                                 onOpen={(photoId) => onOpenPhoto(folder.id, photoId)}
@@ -324,6 +357,7 @@
                             {onDeleteFolder}
                             {onRenamePhoto}
                             {onDeletePhoto}
+                            {onScan}
                         />
                     {/each}
                 </div>
@@ -410,8 +444,19 @@
     }
 
     .folder-header .folder-actions {
+        display: flex;
+        align-items: center;
+        gap: var(--space-1);
         opacity: 0;
         transition: opacity 0.15s;
+    }
+
+    .scan-btn {
+        color: var(--color-accent);
+    }
+
+    .scan-btn:hover:not(:disabled) {
+        color: var(--color-accent-hover);
     }
 
     .folder-header:hover .folder-actions,

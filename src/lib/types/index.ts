@@ -8,6 +8,7 @@ export interface PhotoMeta {
     taken_at: string | null;
     folder_id: number | null;
     file_size: number;
+    rating: number;
 }
 
 export interface PhotoHistoryEntry {

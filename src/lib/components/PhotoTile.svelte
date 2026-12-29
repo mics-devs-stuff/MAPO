@@ -6,6 +6,7 @@
         internalPhotoDrag,
         photoDropTarget,
         selectedPhotoIds,
+        selectPhotosFromOrder,
     } from '../stores/app';
     import type { PhotoMeta } from '../types';
     import { IconName } from '../types/icons';
@@ -24,17 +25,30 @@
          file_name: '',
          taken_at: null,
          folder_id: null,
-         file_size: 0
+         file_size: 0,
+         rating: 0
      };
     export let selected: boolean = false;
-    export let onSelect: (id: number, multi: boolean) => void = (id, multi) => {
-        selectedPhotoIds.update((ids) => {
-            const next = new Set(multi ? ids : []);
-            if (multi && next.has(id)) next.delete(id);
-            else next.add(id);
-            return next;
-        });
-    };
+    export let onSelect: (
+        id: number,
+        multi: boolean,
+        range: boolean,
+        context: string
+    ) => void = (
+        id,
+        multi,
+        range,
+        context,
+    ) =>
+        selectPhotosFromOrder(
+            id,
+            selectionOrder.map((item) => item.id),
+            multi,
+            range,
+            context
+        );
+    export let selectionOrder: PhotoMeta[] = [photo];
+    export let selectionContext = 'default';
     export let onOpen: ((photoId: number) => void) | undefined = undefined;
     export let variant: 'mosaic' | 'grid' = 'mosaic';
     export let x = 0;
@@ -84,35 +98,41 @@
     }
 
     function handleClick(e: MouseEvent) {
-        if (e.shiftKey || (platform.primaryModifier === 'meta' ? e.metaKey : e.ctrlKey)) {
+        const primaryPressed =
+            platform.primaryModifier === 'meta' ? e.metaKey : e.ctrlKey;
+        const range = e.shiftKey;
+        if (primaryPressed || e.shiftKey) {
             e.preventDefault();
-            onSelect(photo.id, true);
+            onSelect(photo.id, primaryPressed && !range, range, selectionContext);
             return;
         }
         if (variant === 'grid' && onOpen) {
             onOpen(photo.id);
             return;
         }
-        onSelect(photo.id, false);
+        onSelect(photo.id, false, false, selectionContext);
     }
 
     function handleKeydown(e: KeyboardEvent) {
         if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            if (e.shiftKey || (platform.primaryModifier === 'meta' ? e.metaKey : e.ctrlKey)) {
-                onSelect(photo.id, true);
+            const primaryPressed =
+                platform.primaryModifier === 'meta' ? e.metaKey : e.ctrlKey;
+            const range = e.shiftKey;
+            if (e.shiftKey || primaryPressed) {
+                onSelect(photo.id, primaryPressed && !range, range, selectionContext);
                 return;
             }
             if (variant === 'grid' && onOpen) {
                 onOpen(photo.id);
                 return;
             }
-            onSelect(photo.id, false);
+            onSelect(photo.id, false, false, selectionContext);
         }
     }
 
     function toggleSelection() {
-        onSelect(photo.id, true);
+        onSelect(photo.id, true, false, selectionContext);
     }
 
     function handleDoubleClick() {
@@ -207,7 +227,7 @@
     class="tile"
     class:selected={isSelected}
     class:grid={variant === 'grid'}
-    style="left: {x}px; top: {y}px; background: {fallbackColor};"
+    style="left: {x}px; top: {y}px; background: {fallbackColor}; --photo-aspect-ratio: {photo.width && photo.height ? photo.width / photo.height : 1};"
     ondblclick={(event) => { event.stopPropagation(); handleDoubleClick(); }}
     onmousedown={handlePointerDown}
     onmouseup={handlePointerUp}
@@ -259,11 +279,18 @@
         type="button"
         aria-label={`Open ${photo.file_name}`}
         onclick={handleClick}
+        onkeydown={handleKeydown}
     >
         {#if thumbnailUrl}
             <img src={thumbnailUrl} alt={photo.current_path} loading="lazy" draggable="false" />
         {:else if loading}
             <div class="skeleton"></div>
+        {/if}
+
+        {#if photo.rating > 0}
+            <span class="tile-rating" aria-label={`Rated ${photo.rating} out of 5 stars`}>
+                {'★'.repeat(photo.rating)}
+            </span>
         {/if}
     </button>
     {#if variant === 'grid'}
@@ -293,6 +320,7 @@
 
 <style>
     .tile {
+        container-type: inline-size;
         position: absolute;
         width: 256px;
         height: 256px;
@@ -310,7 +338,7 @@
         top: auto !important;
         width: 100%;
         height: auto;
-        aspect-ratio: 1;
+        aspect-ratio: var(--photo-aspect-ratio, 1);
         margin-bottom: calc(var(--space-8) + var(--space-0-5));
         overflow: visible;
     }
@@ -374,6 +402,24 @@
         object-fit: cover;
         user-select: none;
         -webkit-user-drag: none;
+    }
+
+    .tile.grid img {
+        object-fit: contain;
+    }
+
+    .tile-rating {
+        position: absolute;
+        z-index: 25;
+        bottom: var(--space-2);
+        left: var(--space-2);
+        padding: 1px var(--space-1);
+        background: rgb(var(--color-surface) / 65%);
+        color: #ffd45c;
+        font-size: clamp(8px, 5cqi, 14px);
+        line-height: 1;
+        letter-spacing: -0.08em;
+        pointer-events: none;
     }
 
     .skeleton {

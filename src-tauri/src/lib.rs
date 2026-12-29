@@ -17,7 +17,7 @@ use commands::photos::{
     get_photo_history, get_photo_viewer_image, get_photos_in_folder, get_photos_metadata,
     get_recursive_folder_sources, get_thumbnail, import_external_photos, inspect_dropped_paths,
     move_photo_to_folder, reconcile_library, redo_photo_action, remove_folder_source,
-    rename_folder, rename_photo, repair_missing_thumbnails, set_folder_badge,
+    rename_folder, rename_photo, repair_missing_thumbnails, set_folder_badge, set_photo_rating,
     set_viewer_cache_photo_active, undo_photo_action, update_folder,
 };
 use commands::scan::scan_roots;
@@ -76,6 +76,7 @@ pub fn run() {
             inspect_dropped_paths,
             get_thumbnail,
             get_photo_viewer_image,
+            set_photo_rating,
             set_viewer_cache_photo_active,
             get_generated_cache_reclaimable_bytes,
             clear_generated_cache,

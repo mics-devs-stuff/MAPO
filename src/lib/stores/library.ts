@@ -70,7 +70,10 @@ export async function importFolderPaths(paths: string[]): Promise<ScanResult> {
     return result;
 }
 
-export async function rescanFolder(folderId: number): Promise<ScanResult> {
+export async function rescanFolder(
+    folderId: number,
+    refreshAllViews = true
+): Promise<ScanResult> {
     const folder = get(folders).find((entry) => entry.id === folderId);
     if (!folder) {
         throw new Error(`Folder ${folderId} was not found.`);
@@ -87,7 +90,8 @@ export async function rescanFolder(folderId: number): Promise<ScanResult> {
     const result = await scanRoots(sources);
     await assignPhotosToFolderTree(folderId);
 
-    await refreshLibrary();
+    if (refreshAllViews) await refreshLibrary();
+    else photos.set(await getPhotosMetadata());
     await refreshActiveFolder();
     return result;
 }

@@ -9,7 +9,9 @@ MAPO (Multiple Aspect Photo Organizer) is a desktop photo organizer built with [
 - Search folders and photos by name.
 - Organize photos into folders and manage linked filesystem sources.
 - Rename, move, or remove photos and folders, with confirmation for destructive disk operations.
-- Multi-select photos with Shift-click or the tile checkbox; use Cmd/Ctrl+Z to undo and Cmd/Ctrl+Y (or Cmd/Ctrl+Shift+Z) to redo photo moves, renames, and removals.
+- Select photos with Cmd/Ctrl-click, extend a range with Cmd/Ctrl+Shift-click, select the active folder with Cmd/Ctrl+A, and clear selection with Esc.
+- View and zoom photos with the mouse wheel, pan while zoomed, and rate them from 1 to 5 stars using the viewer controls or number keys; ratings also appear on thumbnails.
+- Use Cmd/Ctrl+Z to undo and Cmd/Ctrl+Y (or Cmd/Ctrl+Shift+Z) to redo photo moves, renames, and removals.
 - Disk-deleted photos are kept in MAPO's app-managed trash so a deletion can be undone.
 - View photos at full size and regenerate missing thumbnails.
 - Drag photos between folders or drop photos and folders from your file manager into MAPO.

@@ -19,6 +19,7 @@ pub struct PhotoMeta {
     pub taken_at: Option<String>,
     pub folder_id: Option<i64>,
     pub file_size: i64,
+    pub rating: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

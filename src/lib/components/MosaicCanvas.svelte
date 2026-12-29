@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount, onDestroy } from 'svelte';
-    import { photos, selectedPhotoIds, viewMode } from '../stores/app';
+    import { photos, selectedPhotoIds, selectPhotosFromOrder, viewMode } from '../stores/app';
     import { computeColorLayout } from '../api/tauri';
     import type { PositionedPhoto, PhotoMeta } from '../types';
     import PhotoTile from './PhotoTile.svelte';
@@ -122,13 +122,19 @@
         }
     }
 
-    function selectPhoto(id: number, multi: boolean) {
-        selectedPhotoIds.update((ids) => {
-            const next = new Set(multi ? ids : []);
-            if (multi && next.has(id)) next.delete(id);
-            else next.add(id);
-            return next;
-        });
+    function selectPhoto(
+        id: number,
+        multi: boolean,
+        range: boolean,
+        context: string
+    ) {
+        selectPhotosFromOrder(
+            id,
+            $photos.map((photo) => photo.id),
+            multi,
+            range,
+            context
+        );
     }
 
     function openPhoto(photoId: number) {
@@ -191,6 +197,8 @@
                 y={pos.y}
                 selected={$selectedPhotoIds.has(photo.id)}
                 onSelect={selectPhoto}
+                selectionOrder={$photos}
+                selectionContext="mosaic"
                 onOpen={openPhoto}
                 draggable={true}
             />
@@ -212,7 +220,7 @@
 <style>
     .mosaic {
         flex: 1;
-        height: 100vh;
+        height: 100%;
         overflow: hidden;
         background: var(--color-background);
         position: relative;

@@ -15,7 +15,9 @@
 <style>
     .main-view {
         flex: 1;
-        height: 100vh;
+        min-width: 0;
+        min-height: 0;
+        height: 100%;
         overflow: hidden;
         background: var(--color-background);
     }

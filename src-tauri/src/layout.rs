@@ -45,6 +45,7 @@ mod tests {
             taken_at: None,
             folder_id: None,
             file_size: 0,
+            rating: 0,
         }
     }
 

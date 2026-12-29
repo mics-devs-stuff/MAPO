@@ -367,7 +367,7 @@
     }
 </script>
 
-<aside class="sidebar">
+<header class="topbar">
     <div class="sidebar-header">
         <div class="sidebar-heading">
             <h1>MAPO</h1>
@@ -399,7 +399,7 @@
             {@attach importTooltip}
         >
             <Icon name={IconName.Plus} size="sm" />
-            {$isScanning ? 'Scanning...' : 'Import folder'}
+            <span class="import-label">{$isScanning ? 'Scanning...' : 'Import folder'}</span>
         </button>
         <div class="action-buttons">
             <button
@@ -444,15 +444,6 @@
         </div>
     </div>
 
-    {#if isDragOver}
-        <div class="drop-overlay">
-            <div>
-                <strong>Drop photos or folders</strong>
-                <span>Photos will be copied to the destination folder</span>
-            </div>
-        </div>
-    {/if}
-
     {#if $scanProgress && $isScanning}
         <div class="progress-box">
             <div class="progress-label">{$scanProgress.current} / {$scanProgress.total}</div>
@@ -487,6 +478,17 @@
             <Icon name={IconName.Picture} size="sm" />
         </button>
     </div>
+</header>
+
+<aside class="sidebar">
+    {#if isDragOver}
+        <div class="drop-overlay">
+            <div>
+                <strong>Drop photos or folders</strong>
+                <span>Photos will be copied to the destination folder</span>
+            </div>
+        </div>
+    {/if}
 
     <FolderTreePanel onDelete={handleDeleteFolder} onScan={handleScanFolder} />
 
@@ -503,9 +505,21 @@
 </aside>
 
 <style>
+    .topbar {
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: var(--space-5);
+        padding: 0 var(--space-5);
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-background);
+        color: var(--color-text);
+    }
+
     .sidebar {
         width: 280px;
-        height: 100vh;
+        min-height: 0;
+        height: 100%;
         background: var(--color-surface-raised);
         color: var(--color-text);
         display: flex;
@@ -515,7 +529,8 @@
     }
 
     .sidebar-header {
-        padding: var(--space-4) var(--space-4) var(--space-4);
+        flex: 0 0 auto;
+        padding: 0;
     }
 
     .sidebar-heading {
@@ -583,15 +598,17 @@
     }
 
     .subtitle {
-        margin: var(--space-1) 0 0;
-        font-size: var(--font-size-sm);
+        margin: 0;
+        font-size: var(--font-size-xs);
         color: var(--color-text-muted);
     }
 
     .actions {
-        padding: 0 var(--space-4);
+        min-width: 0;
+        margin-left: auto;
         display: flex;
-        flex-direction: column;
+        flex-direction: row;
+        align-items: center;
         gap: var(--space-2);
         .action-buttons {
             display: flex;
@@ -625,8 +642,9 @@
     }
 
     .progress-box {
-        margin: var(--space-3) var(--space-4) 0;
-        padding: var(--space-2-5);
+        width: min(180px, 16vw);
+        margin: 0;
+        padding: var(--space-2);
         background: var(--color-surface-inset);
         font-size: var(--font-size-xs);
     }
@@ -649,11 +667,11 @@
     }
 
     .mode-switcher {
+        flex: 0 0 auto;
         display: flex;
         gap: var(--space-1);
-        margin: var(--space-4) var(--space-4) var(--space-4);
+        margin: 0;
         padding: var(--space-1);
-        background: var(--color-surface-inset);
     }
 
     .mode-btn {
@@ -684,5 +702,31 @@
 
     .stat-row strong {
         color: var(--color-text);
+    }
+
+    @media (max-width: 760px) {
+        .topbar {
+            background: var(--color-background);
+            gap: var(--space-2);
+            padding: 0 var(--space-2);
+        }
+
+        .sidebar-header .subtitle,
+        .theme-label,
+        .theme-track {
+            display: none;
+        }
+
+        .actions > .button-primary {
+            padding: var(--space-2);
+        }
+
+        .actions {
+            gap: var(--space-1);
+        }
+
+        .sidebar {
+            width: 220px;
+        }
     }
 </style>

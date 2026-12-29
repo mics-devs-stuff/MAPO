@@ -2,7 +2,7 @@
     import { untrack } from 'svelte';
     import { ask, confirm } from '@tauri-apps/plugin-dialog';
     import { getPhotosInFolder } from '../api/tauri';
-    import { libraryVersion, photos, selectedPhotoIds } from '../stores/app';
+    import { isScanning, libraryVersion, photos, scanProgress, selectedPhotoIds } from '../stores/app';
     import {
         expandedFolders,
         folderFilterResults,
@@ -17,6 +17,7 @@
         removePhotos,
         renameFolderItem,
         renamePhotoItem,
+        rescanFolder,
     } from '../stores/library';
     import type { Folder, PhotoMeta } from '../types';
     import FolderAccordionNode from './FolderAccordionNode.svelte';
@@ -27,6 +28,8 @@
     let loading = $state<Set<number>>(new Set());
     let failedFolders = $state<Set<number>>(new Set());
     let requestSequence = new Map<number, number>();
+    let previouslyExpanded = new Set<number>();
+    let previousLibraryVersion = -1;
     let photoCountsByFolder = $derived.by(() => {
         const counts = new Map<number, number>();
         for (const photo of $photos) {
@@ -40,8 +43,14 @@
     $effect(() => {
         const ids = Array.from($expandedFolders);
         const version = $libraryVersion;
+        const libraryChanged = version !== previousLibraryVersion;
+        const foldersToLoad = libraryChanged
+            ? ids
+            : ids.filter((id) => !previouslyExpanded.has(id));
+        previouslyExpanded = new Set(ids);
+        previousLibraryVersion = version;
         untrack(() => {
-            for (const id of ids) void loadFolder(id, version);
+            for (const id of foldersToLoad) void loadFolder(id, version);
         });
     });
 
@@ -91,12 +100,42 @@
         }
     }
 
+    async function handleScanFolder(folderId: number) {
+        if ($isScanning) return;
+        isScanning.set(true);
+        scanProgress.set({ current: 0, total: 0, current_file: '' });
+        try {
+            await rescanFolder(folderId, false);
+            const subtreeIds = new Set<number>([folderId]);
+            const queue = [folderId];
+            while (queue.length > 0) {
+                const parentId = queue.shift();
+                if (parentId === undefined) continue;
+                for (const child of $folderFilterResults.tree.get(parentId) ?? []) {
+                    subtreeIds.add(child.id);
+                    queue.push(child.id);
+                }
+            }
+            await Promise.all(
+                Array.from(subtreeIds)
+                    .filter((id) => $expandedFolders.has(id))
+                    .map((id) => loadFolder(id, $libraryVersion))
+            );
+        } finally {
+            isScanning.set(false);
+            scanProgress.set(null);
+        }
+    }
+
     function handleOpenPhoto(folderId: number, photoId: number) {
         const searchResults = $folderFilterResults.matchingPhotosByFolder.get(folderId);
+        const folderPhotos = searchResults?.length
+            ? searchResults
+            : photosByFolder.get(folderId) ?? [];
         openPhotoViewer(
-            searchResults?.length
-                ? searchResults
-                : photosByFolder.get(folderId) ?? [],
+            folderPhotos.map((photo) =>
+                $photos.find((current) => current.id === photo.id) ?? photo
+            ),
             photoId
         );
     }
@@ -189,6 +228,7 @@
                 onDeleteFolder={handleDeleteFolder}
                 onRenamePhoto={handleRenamePhoto}
                 onDeletePhoto={handleDeletePhoto}
+                onScan={handleScanFolder}
             />
         {/each}
 

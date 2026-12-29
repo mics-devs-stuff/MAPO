@@ -33,6 +33,7 @@ pub struct PhotoHistoryAction {
     pub height: Option<i64>,
     pub taken_at: Option<String>,
     pub file_size: Option<i64>,
+    pub rating: Option<i64>,
 }
 
 pub fn init(app: &AppHandle) -> Result<DbState> {
@@ -81,7 +82,8 @@ pub(crate) fn initialize_connection(conn: &Connection) -> Result<()> {
             height INTEGER,
             taken_at TEXT,
             folder_id INTEGER REFERENCES folders(id),
-            file_size INTEGER NOT NULL DEFAULT 0
+            file_size INTEGER NOT NULL DEFAULT 0,
+            rating INTEGER NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 5)
         );
 
         CREATE TABLE IF NOT EXISTS cache_entries (
@@ -123,6 +125,7 @@ pub(crate) fn initialize_connection(conn: &Connection) -> Result<()> {
             height INTEGER,
             taken_at TEXT,
             file_size INTEGER,
+            rating INTEGER,
             undone INTEGER NOT NULL DEFAULT 0,
             occurred_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
@@ -155,6 +158,31 @@ pub(crate) fn initialize_connection(conn: &Connection) -> Result<()> {
                 [],
             )?;
         }
+    }
+
+    let has_photo_rating: bool = conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM pragma_table_info('photos') WHERE name = 'rating'
+         )",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_photo_rating {
+        conn.execute(
+            "ALTER TABLE photos ADD COLUMN rating INTEGER NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 5)",
+            [],
+        )?;
+    }
+
+    let has_history_rating: bool = conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM pragma_table_info('photo_history') WHERE name = 'rating'
+         )",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_history_rating {
+        conn.execute("ALTER TABLE photo_history ADD COLUMN rating INTEGER", [])?;
     }
 
     let has_parent_folder_id: bool = conn.query_row(
@@ -295,7 +323,7 @@ pub fn photo_exists(conn: &Connection, current_path: &str) -> Result<bool> {
 
 pub fn fetch_all_photos(conn: &Connection) -> Result<Vec<crate::models::PhotoMeta>> {
     let mut stmt = conn.prepare(
-        "SELECT id, current_path, file_name, dominant_color_lab, width, height, taken_at, folder_id, file_size
+        "SELECT id, current_path, file_name, dominant_color_lab, width, height, taken_at, folder_id, file_size, rating
          FROM photos ORDER BY file_name, id",
     )?;
     let rows = stmt.query_map([], photo_meta_from_row)?;
@@ -316,7 +344,15 @@ fn photo_meta_from_row(row: &Row<'_>) -> Result<crate::models::PhotoMeta> {
         taken_at: row.get(6)?,
         folder_id: row.get(7)?,
         file_size: row.get(8)?,
+        rating: row.get(9)?,
     })
+}
+
+pub fn set_photo_rating(conn: &Connection, photo_id: i64, rating: i64) -> Result<usize> {
+    conn.execute(
+        "UPDATE photos SET rating = ? WHERE id = ?",
+        params![rating, photo_id],
+    )
 }
 
 fn parse_lab(s: &str) -> Option<[f32; 3]> {
@@ -524,7 +560,7 @@ pub fn delete_photo_with_history(
     let photo = transaction
         .query_row(
             "SELECT file_name, current_path, folder_id, original_path, dominant_color_lab,
-                    width, height, taken_at, file_size
+                    width, height, taken_at, file_size, rating
              FROM photos WHERE id = ?",
             params![photo_id],
             |row| {
@@ -538,12 +574,23 @@ pub fn delete_photo_with_history(
                     row.get::<_, Option<i64>>(6)?,
                     row.get::<_, Option<String>>(7)?,
                     row.get::<_, i64>(8)?,
+                    row.get::<_, i64>(9)?,
                 ))
             },
         )
         .optional()?;
-    let Some((file_name, path, folder_id, original_path, color, width, height, taken_at, size)) =
-        photo
+    let Some((
+        file_name,
+        path,
+        folder_id,
+        original_path,
+        color,
+        width,
+        height,
+        taken_at,
+        size,
+        rating,
+    )) = photo
     else {
         transaction.commit()?;
         return Ok(0);
@@ -552,8 +599,8 @@ pub fn delete_photo_with_history(
     transaction.execute(
         "INSERT INTO photo_history
          (action, photo_id, file_name, old_path, old_folder_id, trash_path, original_path,
-          dominant_color_lab, width, height, taken_at, file_size)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          dominant_color_lab, width, height, taken_at, file_size, rating)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![
             if delete_from_disk { "delete" } else { "remove" },
             photo_id,
@@ -566,7 +613,8 @@ pub fn delete_photo_with_history(
             width,
             height,
             taken_at,
-            size
+            size,
+            rating
         ],
     )?;
     let deleted = transaction.execute("DELETE FROM photos WHERE id = ?", params![photo_id])?;
@@ -609,7 +657,7 @@ pub fn next_photo_history_action(
     let sql = format!(
         "SELECT id, action, photo_id, file_name, old_path, new_path, old_folder_id,
                 new_folder_id, trash_path, original_path, dominant_color_lab, width,
-                height, taken_at, file_size
+               height, taken_at, file_size, rating
          FROM photo_history
          WHERE undone = ?
            AND (
@@ -637,6 +685,7 @@ pub fn next_photo_history_action(
             height: row.get(12)?,
             taken_at: row.get(13)?,
             file_size: row.get(14)?,
+            rating: row.get(15)?,
         })
     })
     .optional()
@@ -655,13 +704,14 @@ pub fn restore_photo_from_history(
     height: Option<i64>,
     taken_at: Option<&str>,
     file_size: i64,
+    rating: i64,
 ) -> Result<()> {
     let transaction = conn.unchecked_transaction()?;
     transaction.execute(
         "INSERT INTO photos
          (id, current_path, original_path, file_name, dominant_color_lab, width, height,
-          taken_at, folder_id, file_size)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          taken_at, folder_id, file_size, rating)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![
             photo_id,
             path,
@@ -672,7 +722,8 @@ pub fn restore_photo_from_history(
             height,
             taken_at,
             folder_id,
-            file_size
+            file_size,
+            rating
         ],
     )?;
     let changed = transaction.execute(
@@ -955,7 +1006,7 @@ pub fn get_photos_in_folder(
 ) -> Result<Vec<crate::models::PhotoMeta>> {
     let mut stmt = conn.prepare(
         "SELECT id, current_path, file_name, dominant_color_lab, width, height, taken_at, folder_id, \
-         file_size FROM photos WHERE folder_id = ?",
+         file_size, rating FROM photos WHERE folder_id = ?",
     )?;
     let rows = stmt.query_map(params![folder_id], photo_meta_from_row)?;
     rows.collect()
@@ -1104,6 +1155,39 @@ mod tests {
     }
 
     #[test]
+    fn initialization_adds_rating_to_existing_photo_records() {
+        let conn = Connection::open_in_memory().expect("open in-memory database");
+        conn.execute_batch(
+            "CREATE TABLE photos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                current_path TEXT NOT NULL UNIQUE,
+                original_path TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                dominant_color_lab TEXT,
+                width INTEGER,
+                height INTEGER,
+                taken_at TEXT,
+                folder_id INTEGER,
+                file_size INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO photos (current_path, original_path, file_name, file_size)
+            VALUES ('/tmp/photo.jpg', '/tmp/photo.jpg', 'photo.jpg', 10);",
+        )
+        .expect("create legacy photo schema");
+
+        initialize_connection(&conn).expect("migrate legacy database");
+
+        let rating: i64 = conn
+            .query_row(
+                "SELECT rating FROM photos WHERE current_path = '/tmp/photo.jpg'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read migrated rating");
+        assert_eq!(rating, 0);
+    }
+
+    #[test]
     fn cache_entry_access_updates_path_size_and_last_accessed() {
         let conn = connection();
         let photo_id = insert_test_photo(&conn, "/tmp/photo.jpg");
@@ -1241,11 +1325,12 @@ mod tests {
     fn removed_photo_history_restores_metadata_for_undo_and_redo() {
         let conn = connection();
         let photo_id = insert_test_photo(&conn, "/tmp/photo.jpg");
-        delete_photo_with_history(&conn, photo_id, false, None).expect("remove photo");
+        set_photo_rating(&conn, photo_id, 4).expect("set photo rating");
+        delete_photo_with_history(&conn, photo_id, false, None).expect("remove rated photo");
 
         let action = next_photo_history_action(&conn, true)
-            .expect("query undo action")
-            .expect("undo action exists");
+            .expect("query rated undo action")
+            .expect("rated undo action exists");
         restore_photo_from_history(
             &conn,
             action.id,
@@ -1259,11 +1344,20 @@ mod tests {
             action.height,
             action.taken_at.as_deref(),
             action.file_size.expect("file size"),
+            action.rating.expect("rating"),
         )
         .expect("restore removed photo");
         assert!(photo_path(&conn, photo_id)
             .expect("read restored photo path")
             .is_some());
+        let rating: i64 = conn
+            .query_row(
+                "SELECT rating FROM photos WHERE id = ?",
+                params![photo_id],
+                |row| row.get(0),
+            )
+            .expect("read restored rating");
+        assert_eq!(rating, 4);
 
         delete_photo_for_history_action(&conn, action.id, photo_id, false)
             .expect("redo photo removal");

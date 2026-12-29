@@ -4,6 +4,7 @@
     import {
         getFolderSources,
         getPhotoViewerImage,
+        setPhotoRating,
         setViewerCachePhotoActive,
         thumbnailSrc,
     } from '../api/tauri';
@@ -37,9 +38,21 @@
     let imageError = $state(false);
     let imageLoading = $state(false);
     let viewerImageUrl = $state('');
+    let zoomLevel = $state(1);
+    let imageOffsetX = $state(0);
+    let imageOffsetY = $state(0);
+    let dragStart = { x: 0, y: 0 };
+    let offsetStart = { x: 0, y: 0 };
+    let ratingBusy = $state(false);
 
     let currentPhoto = $derived(
         $photoViewer ? $photoViewer.photos[$photoViewer.currentIndex] : null
+    );
+    let currentPhotoId = $derived(currentPhoto?.id ?? null);
+    let currentPhotoImageKey = $derived(
+        currentPhoto
+            ? `${currentPhoto.id}:${currentPhoto.current_path}`
+            : ''
     );
     let availableDestinations = $derived(
         $folders.filter(
@@ -92,8 +105,8 @@
     });
 
     $effect(() => {
-        const photoId = currentPhoto?.id;
-        if (photoId === undefined) return;
+        const photoId = currentPhotoId;
+        if (photoId === null) return;
         void setViewerCachePhotoActive(photoId, true).catch(notifyError);
         return () => {
             void setViewerCachePhotoActive(photoId, false).catch(notifyError);
@@ -101,7 +114,7 @@
     });
 
     $effect(() => {
-        currentPhoto?.id;
+        currentPhotoId;
         destinationFolderId = '';
         destinationSearch = '';
         destinationMenuOpen = false;
@@ -109,14 +122,20 @@
     });
 
     $effect(() => {
-        const photo = currentPhoto;
-        if (!photo) return;
+        const imageKey = currentPhotoImageKey;
+        if (!imageKey) return;
+        const separatorIndex = imageKey.indexOf(':');
+        const photoId = Number(imageKey.slice(0, separatorIndex));
+        if (!Number.isInteger(photoId) || photoId <= 0) return;
 
         let cancelled = false;
         viewerImageUrl = '';
         imageError = false;
         imageLoading = true;
-        void getPhotoViewerImage(photo.id)
+        zoomLevel = 1;
+        imageOffsetX = 0;
+        imageOffsetY = 0;
+        void getPhotoViewerImage(photoId)
             .then((path) => {
                 if (!cancelled) viewerImageUrl = thumbnailSrc(path);
             })
@@ -142,6 +161,61 @@
         await tick();
         nameInput?.focus();
         nameInput?.select();
+    }
+
+    function handleViewerWheel(event: WheelEvent) {
+        event.preventDefault();
+        const nextZoom = Math.max(1, Math.min(4, zoomLevel - event.deltaY * 0.002));
+        if (nextZoom === 1) {
+            zoomLevel = 1;
+            imageOffsetX = 0;
+            imageOffsetY = 0;
+            return;
+        }
+        const bounds = event.currentTarget instanceof HTMLElement
+            ? event.currentTarget.getBoundingClientRect()
+            : null;
+        if (bounds) {
+            const x = event.clientX - bounds.left - bounds.width / 2;
+            const y = event.clientY - bounds.top - bounds.height / 2;
+            const scale = nextZoom / zoomLevel;
+            imageOffsetX = x - (x - imageOffsetX) * scale;
+            imageOffsetY = y - (y - imageOffsetY) * scale;
+        }
+        zoomLevel = nextZoom;
+    }
+
+    function handleImagePointerDown(event: PointerEvent) {
+        if (zoomLevel <= 1 || event.button !== 0) return;
+        event.preventDefault();
+        dragStart = { x: event.clientX, y: event.clientY };
+        offsetStart = { x: imageOffsetX, y: imageOffsetY };
+        (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    }
+
+    function handleImagePointerMove(event: PointerEvent) {
+        if (!event.currentTarget || !(event.currentTarget as HTMLElement).hasPointerCapture(event.pointerId)) {
+            return;
+        }
+        imageOffsetX = offsetStart.x + event.clientX - dragStart.x;
+        imageOffsetY = offsetStart.y + event.clientY - dragStart.y;
+    }
+
+    async function rateCurrentPhoto(rating: number) {
+        if (!currentPhoto || ratingBusy || actionBusy) return;
+        ratingBusy = true;
+        try {
+            await setPhotoRating(currentPhoto.id, rating);
+            const updated = { ...currentPhoto, rating };
+            photos.update((items) =>
+                items.map((photo) => (photo.id === updated.id ? updated : photo))
+            );
+            updatePhotoViewerPhoto(updated);
+        } catch (error) {
+            notifyError(error);
+        } finally {
+            ratingBusy = false;
+        }
     }
 
     async function saveRename() {
@@ -243,6 +317,12 @@
                 target instanceof HTMLSelectElement ||
                 target instanceof HTMLTextAreaElement);
 
+        if (!isEditingControl && /^[1-5]$/.test(event.key)) {
+            event.preventDefault();
+            void rateCurrentPhoto(Number(event.key));
+            return;
+        }
+
         if (!isEditingControl && event.key === 'ArrowLeft') {
             if (actionBusy) return;
             event.preventDefault();
@@ -286,6 +366,12 @@
         if (imageError) return;
         imageError = true;
         notifyError(new Error('Unable to display this photo.'));
+    }
+
+    function resetImageZoom() {
+        zoomLevel = 1;
+        imageOffsetX = 0;
+        imageOffsetY = 0;
     }
 
     function handleCancel(event: Event) {
@@ -437,10 +523,14 @@
             </div>
         </div>
 
-        <div class="viewer-image-wrap">
+        <div
+            class="viewer-image-wrap"
+            title="Scroll to zoom, drag to pan, and scroll out to reset"
+            onwheel={handleViewerWheel}
+        >
             {#if imageError}
                 <Icon name={IconName.Unavailable} size="xl" label="Photo unavailable" />
-            {:else if imageLoading}
+            {:else if imageLoading || !viewerImageUrl}
                 <p class="image-error" role="status">Loading photo…</p>
             {:else}
                 <img
@@ -448,8 +538,12 @@
                     src={viewerImageUrl}
                     alt={currentPhoto.file_name}
                     onerror={handleImageError}
+                    ondblclick={resetImageZoom}
+                    onpointerdown={handleImagePointerDown}
+                    onpointermove={handleImagePointerMove}
                     decoding="async"
                     fetchpriority="high"
+                    style={`transform: translate(${imageOffsetX}px, ${imageOffsetY}px) scale(${zoomLevel}); cursor: ${zoomLevel > 1 ? 'grab' : 'zoom-in'};`}
                 />
             {/if}
         </div>
@@ -507,6 +601,24 @@
                 >{currentPhoto.file_name}</button>
             {/if}
         </footer>
+
+        <div
+            class="viewer-rating"
+            role="group"
+            aria-label={`Rate photo ${currentPhoto.file_name}`}
+        >
+            {#each [1, 2, 3, 4, 5] as rating}
+                <button
+                    class:active={rating <= currentPhoto.rating}
+                    type="button"
+                    aria-label={`Rate ${rating} out of 5 stars`}
+                    aria-pressed={currentPhoto.rating === rating}
+                    title={`Rate ${rating} out of 5 stars (${rating})`}
+                    disabled={ratingBusy || actionBusy}
+                    onclick={() => void rateCurrentPhoto(rating)}
+                >★</button>
+            {/each}
+        </div>
     </dialog>
 {/if}
 
@@ -651,9 +763,10 @@
         position: absolute;
         inset: 72px var(--space-16) 88px;
         display: flex;
-        height: 80%;
         align-items: center;
         justify-content: center;
+        overflow: hidden;
+        touch-action: none;
     }
 
     .viewer-image {
@@ -661,6 +774,9 @@
         max-width: 100%;
         max-height: 100%;
         object-fit: contain;
+        transform-origin: center;
+        user-select: none;
+        -webkit-user-drag: none;
     }
 
     .navigation {
@@ -698,6 +814,34 @@
         align-items: center;
         gap: var(--space-2);
         text-align: center;
+    }
+
+    .viewer-rating {
+        position: absolute;
+        z-index: 3;
+        bottom: var(--space-5);
+        left: var(--space-6);
+        display: flex;
+        gap: var(--space-1);
+    }
+
+    .viewer-rating button {
+        padding: 0 var(--space-0-5);
+        background: transparent;
+        color: var(--color-neutral-500);
+        font-size: var(--font-size-2xl);
+        line-height: 1;
+        cursor: pointer;
+    }
+
+    .viewer-rating button.active,
+    .viewer-rating button:hover:not(:disabled) {
+        color: #ffd45c;
+    }
+
+    .viewer-rating button:disabled {
+        cursor: not-allowed;
+        opacity: 0.6;
     }
 
     .viewer-footer .photo-title {
@@ -758,6 +902,11 @@
 
         .viewer-image-wrap {
             inset: 116px var(--space-2) 84px;
+        }
+
+        .viewer-rating {
+            bottom: var(--space-3);
+            left: var(--space-3);
         }
 
         .navigation {

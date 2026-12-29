@@ -8,6 +8,14 @@
     import ToastHost from './lib/components/ToastHost.svelte';
     import { loadAppSettings, settingsOpen } from './lib/stores/theme';
     import { notify, notifyError } from './lib/stores/notifications';
+    import {
+        clearPhotoSelection,
+        selectAllPhotos,
+        selectedPhotoIds,
+        photos,
+    } from './lib/stores/app';
+    import { activeFolderId } from './lib/stores/folderView';
+    import { folderFilterResults } from './lib/stores/folders';
     import { redoPhotoHistory, undoPhotoHistory } from './lib/stores/photoHistory';
     import './lib/styles/design-system.css';
     import './lib/styles/tooltip.css';
@@ -32,7 +40,22 @@
         const primaryPressed = platform.primaryModifier === 'meta'
             ? event.metaKey
             : event.ctrlKey;
-        if (!primaryPressed || event.altKey || event.repeat) return;
+        if (
+            event.key === 'Escape' &&
+            !document.querySelector('dialog[open]') &&
+            $selectedPhotoIds.size > 0
+        ) {
+            const target = event.target;
+            if (
+                !(target instanceof HTMLElement) ||
+                (!target.isContentEditable &&
+                    !target.closest('input, textarea, select, [contenteditable="true"]'))
+            ) {
+                clearPhotoSelection();
+                return;
+            }
+        }
+        if (event.altKey || event.repeat) return;
 
         const target = event.target;
         if (
@@ -44,6 +67,22 @@
         }
 
         const key = event.key.toLowerCase();
+        if (
+            primaryPressed &&
+            key === 'a' &&
+            !document.querySelector('dialog[open]')
+        ) {
+            event.preventDefault();
+            const folderId = $activeFolderId;
+            const folderPhotos = folderId === null
+                ? $photos
+                : $folderFilterResults.hasQuery
+                  ? $folderFilterResults.matchingPhotosByFolder.get(folderId) ?? []
+                  : $photos.filter((photo) => photo.folder_id === folderId);
+            selectAllPhotos(folderPhotos.map((photo) => photo.id));
+            return;
+        }
+        if (!primaryPressed) return;
         const undo = key === 'z' && !event.shiftKey;
         const redo = key === 'y' || (key === 'z' && event.shiftKey);
         if (!undo && !redo) return;
@@ -92,8 +131,31 @@
     }
 
     main {
-        display: flex;
+        display: grid;
+        grid-template-columns: 280px minmax(0, 1fr);
+        grid-template-rows: 68px minmax(0, 1fr);
         height: 100vh;
         width: 100vw;
+    }
+
+    :global(.topbar) {
+        grid-column: 1 / -1;
+        grid-row: 1;
+    }
+
+    :global(.sidebar) {
+        grid-column: 1;
+        grid-row: 2;
+    }
+
+    :global(.main-view) {
+        grid-column: 2;
+        grid-row: 2;
+    }
+
+    @media (max-width: 760px) {
+        main {
+            grid-template-columns: 220px minmax(0, 1fr);
+        }
     }
 </style>

@@ -81,6 +81,13 @@ pub struct ThumbnailArgs {
 }
 
 #[derive(Deserialize)]
+pub struct PhotoRatingArgs {
+    #[serde(alias = "photo_id", alias = "photoId")]
+    pub photo_id: i64,
+    pub rating: i64,
+}
+
+#[derive(Deserialize)]
 pub struct ViewerCacheActiveArgs {
     #[serde(alias = "photo_id", alias = "photoId")]
     pub photo_id: i64,
@@ -456,6 +463,7 @@ fn restore_photo_record(
         action.height,
         action.taken_at.as_deref(),
         file_size,
+        action.rating.unwrap_or(0),
     )
     .map_err(|error| error.to_string())
 }
@@ -681,6 +689,23 @@ pub async fn get_photo_viewer_image(
     .map_err(|e| e.to_string())??;
 
     Ok(image_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn set_photo_rating(
+    state: State<'_, DbState>,
+    args: PhotoRatingArgs,
+) -> Result<(), String> {
+    if !(0..=5).contains(&args.rating) {
+        return Err("photo rating must be between 0 and 5".to_string());
+    }
+    let conn = state.0.lock().map_err(|error| error.to_string())?;
+    let updated = crate::db::set_photo_rating(&conn, args.photo_id, args.rating)
+        .map_err(|error| error.to_string())?;
+    if updated == 0 {
+        return Err(format!("photo {} was not found", args.photo_id));
+    }
+    Ok(())
 }
 
 #[tauri::command]

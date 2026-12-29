@@ -74,6 +74,10 @@ export async function getPhotoViewerImage(photoId: number): Promise<string> {
     });
 }
 
+export async function setPhotoRating(photoId: number, rating: number): Promise<void> {
+    return await invokeDesktopArgs<void>('set_photo_rating', { photoId, rating });
+}
+
 export async function setViewerCachePhotoActive(
     photoId: number,
     active: boolean
